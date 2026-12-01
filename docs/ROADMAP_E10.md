@@ -11,7 +11,7 @@ Plan ogólny: `PLAN_E10.md`. Kroki wykonawcze: etap A `PLAN_E10_A.md`, E10a–E1
 | E10b | formularz składników, własne posiłki i przekąski w Dziś, bilans | zrobione 2026-12-01 (`c2c2387`): 910 testów, verifier APPROVE po 1 REJECT, CI zielone |
 | E10c | szablony „Moje posiłki” | zrobione 2026-12-01 (`a3d555a`): 929 testów w worktree + 72 po poprawce, verifier REJECT (1 z 2 zarzutów trafny), CI zielone |
 | E10d | opis tekstem przez LLM | zrobione 2026-12-01 (`2ec258a`): 970 testów, verifier APPROVE, CI zielone |
-| E10-wydanie | simplify, code-review, wydanie 0.7.0, weryfikacja na żywo | w toku: simplify zrobione (`2a736a3`, CI zielone); czeka code-review |
+| E10-wydanie | simplify, code-review, wydanie 0.7.0, weryfikacja na żywo | zrobione 2026-12-01: 0.7.0 (`4e23016`), 975 testów, CI zielone, na żywo |
 
 Rollback: A — powrót do 0.6.1 (bez migracji bazy). E10 — kopia `dieta.db.pre-v13` i powrót do 0.6.2.
 
@@ -63,3 +63,19 @@ zamiast < 100 ms.
 - Pominięte w simplify (zmiana zachowania albo zakres): `mark` przez `entry_target`; błąd `dzis/szablon` przez
   przekierowanie zamiast `root`; indeks `snack(day)`.
 - `CHANGELOG.md` bez wpisu 0.7.0 (dopisać przy wydaniu).
+
+## Wynik E10 (2026-12-01)
+
+- Po przeglądach (`4b2344e`): nazwa składnika dopasowywana tylko dokładnie (odstępstwo od `PLAN_E10_B.md`: bez
+  dopasowania frazowego z tabeli), niepewne wartości jako `pending`, brak „też dla” przy edycji przekąski, push
+  przy samych slotach własnych, separator w Planie.
+- Na żywo: baza v13, `dieta.db.pre-v13` (v12, quick_check ok), próbna przekąska zapisana i usunięta.
+  W kontenerze, kolejne wejście, ms: Dziś ~123, Plan ~107, Lista ~91, Bilans ~110, Katalog ~165.
+- Nie sprawdzone na żywo: plan z własnymi slotami i „Cofnij” planu (brak planu na ten tydzień), opis przez LLM.
+
+Otwarte (drobne):
+- Profile, 390 px: sekcja „Własne posiłki” rozkłada tekst i pola w dwóch kolumnach (czytelne, ale krzywe).
+- Lookup OFF/LLM w trakcie żądania (bez limitu łącznego czasu, odstęp OFF nie działa między żądaniami).
+- Szablon o tej samej nazwie nadpisywany także z innego slotu; edycja wpisu z szablonu gubi tytuł.
+- Wyczyszczona waga sztuki jest ignorowana; pominięte pozycje opisu bez nazw; usunięta w tle przekąska → 500.
+
