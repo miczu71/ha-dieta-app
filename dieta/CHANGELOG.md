@@ -1,5 +1,14 @@
 # Dziennik zmian
 
+## 0.7.0 — własne posiłki i przekąski
+
+- W Profilach każda osoba zaznacza, które posiłki przygotowuje sama; planer ich nie planuje, a „Dziś”, „Bilans” i poranne powiadomienie je liczą.
+- Własny posiłek i dowolną liczbę przekąsek wpisujesz ze składników (g albo sztuki): kcal i makro liczą się same, można też wpisać „też dla” drugiej osoby.
+- Szablony („Moje posiłki”): zapis, wpis jednym dotknięciem, wczytanie i usunięcie.
+- „Opisz posiłek”: opis tekstem wypełnia składniki (wymaga skonfigurowanego LLM); nic nie zapisuje się bez „Zapisz”.
+- Składnik o nowej nazwie zostaje osobnym składnikiem; niepewne wartości z Open Food Facts lub AI trafiają do „Do zatwierdzenia”.
+- Migracja bazy v13 (kopia `dieta.db.pre-v13` przed migracją).
+
 ## 0.6.2 — szybsze zakładki
 
 - Zakładki otwierają się dużo szybciej: licznik „do decyzji” w menu i statystyki zakupów nie przeliczają całej bazy przy każdym wejściu.

@@ -25,6 +25,11 @@ Niepewne metadane przepisów i niezmapowane składniki trafiają do „Co kupuje
 
 ## Plan, Dziś i Bilans
 „Plan” układa tydzień (sesje gotowania na kilka dni) i po zatwierdzeniu go zamraża. „Dziś” pozwala odhaczyć posiłek osoby (zjedzone, pominięte, zamiennik z własną nazwą i kcal) w oknie dziś i 7 dni wstecz; brak odhaczenia = „bez odpowiedzi” i nie liczy się do bilansu. „Bilans” sumuje kcal i makro dnia i tygodnia na osobę oraz pokazuje zostałe porcje sesji wielodniowych.
+### Własne posiłki i przekąski
+W Profilach zaznacz posiłki, które osoba przygotowuje sama. W „Dziś” wpisujesz je (i przekąski) ze składników; można zapisać szablon albo opisać posiłek tekstem. Wartości na 100 g i szablony są wspólne dla obu osób, a szablon o tej samej nazwie zostaje nadpisany. „Zapisz też dla” zastępuje wpis drugiej osoby w tym posiłku.
+
+Co wychodzi na zewnątrz: nazwy nowych składników trafiają do Open Food Facts i (gdy skonfigurowany) do LLM, a „Opisz posiłek” wysyła cały opis do LLM. Nowe składniki wyszukiwane są w trakcie ładowania strony, więc przy wielu naraz potrwa to dłużej.
+
 Baza w wersji 7 nie jest czytelna dla 0.2.0 ani starszych — nie wracaj do starszej wersji bez kopii `/data`.
 
 ## Lista i koszt
