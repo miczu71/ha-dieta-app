@@ -7,7 +7,7 @@ Plan ogólny: `PLAN_E10.md`. Kroki wykonawcze: etap A `PLAN_E10_A.md`, E10a–E1
 |---|---|---|
 | A | wydajność zakładek, stronicowanie Katalogu, wydanie 0.6.2 | zrobione: 0.6.2 (`389a346`), na żywo 2026-12-01 |
 | E10-0 | wywiad `grill-me`, `PLAN_E10_B.md` | zrobione 2026-12-01 |
-| E10a | migracja v13, „własne” per osoba i posiłek, planer | czeka |
+| E10a | migracja v13, „własne” per osoba i posiłek, planer | zrobione 2026-12-01 (`c2d1b5d`): 864 testy, verifier APPROVE, CI zielone |
 | E10b | formularz składników, własne posiłki i przekąski w Dziś, bilans | czeka |
 | E10c | szablony „Moje posiłki” | czeka |
 | E10d | opis tekstem przez LLM, wydanie 0.7.0 | czeka |
@@ -23,3 +23,12 @@ pierwsze wejście w Katalog po zapisie w bazie nadal liczy wszystkie przepisy.
 pierwsze po restarcie): Dziś 120/416, Plan 100/331, Lista 90/224, Bilans 105/229, Kupujemy 95/664,
 Katalog 160/1545 i 96 KB zamiast 1,15 MB. Cele spełnione poza: pierwsze wejścia, a Dziś i Bilans ~105–130 ms
 zamiast < 100 ms.
+
+## Po E10a (dla kolejnych etapów)
+
+- `meal_log_item` kasuje kod (`_delete_meal_log_items` w `set_meal_log` i `clear_meal_log`): przy zapisie
+  ze składnikami wstawiać je po tym kasowaniu, w tej samej transakcji (E10b).
+- `own_meal.slot` bez CHECK (szablony przekąsek w E10c); `own_meal_item` bez `grams`, więc „szt” liczy się
+  z bieżącego `piece_g`.
+- `params_json` planu ma osobny klucz `own_slots`; „Cofnij” przywraca też ten zbiór.
+- Do sprawdzenia w przeglądzie końcowym: wygląd sekcji „Własne posiłki” w Profilach (tylko test HTTP).
