@@ -23,6 +23,7 @@ from .kupujemy import MEAL_LABELS, queue_size
 log = logging.getLogger(__name__)
 
 MISSING_SHOWN = 4
+PAGE_SIZE = 50
 KCAL_MODES = ("zrodlo", "szacunek", "niepelny")
 
 
@@ -35,6 +36,14 @@ def _kcal_match(r: RecipeRow, mode: str) -> bool:
     if mode == "niepelny":
         return r.est_status == "pending"
     return True
+
+
+def _page_no(raw: str) -> int:
+    """Numer strony z parametru `strona`; śmieć albo wartość < 1 → strona 1 (górna granica w widoku)."""
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return 1
 
 
 def make_catalog_router(
@@ -68,6 +77,25 @@ def make_catalog_router(
         pairs["prog"] = f["prog"]
         return urlencode(pairs)
 
+    def ordered(f: dict[str, str | int | bool]) -> list[RecipeRow]:
+        """Przepisy po filtrach, posortowane; memoizowane w ``store.cache`` po ``data_version``."""
+        key = (store.data_version, date.today(), tuple(f.items()))
+        cached = store.cache.get("katalog")
+        if cached is not None and cached[0] == key:
+            return cached[1]  # type: ignore[no-any-return]
+        rows = store.recipes(
+            stat_map(),
+            DEFAULT_BASICS,
+            min_familiarity=int(f["prog"]) / 100,
+            category=str(f["kat"]) or None,
+            source=str(f["zrodlo"]) or None,
+            liked_only=bool(f["polubione"]),
+            show_dismissed=bool(f["odrzucone"]),
+        )
+        rows = [r for r in rows if _kcal_match(r, str(f["kcal"]))]
+        store.cache["katalog"] = (key, rows)
+        return rows
+
     def page(request: Request, name: str, **ctx: object) -> Response:
         base = {
             "version": request.app.state.version,
@@ -88,18 +116,15 @@ def make_catalog_router(
         odrzucone: str = "",
         notice: str = "",
         kcal: str = "",
+        strona: str = "",
     ) -> Response:
         f = filters(prog, kat, zrodlo, polubione, odrzucone, kcal)
-        rows = store.recipes(
-            stat_map(),
-            DEFAULT_BASICS,
-            min_familiarity=int(f["prog"]) / 100,
-            category=str(f["kat"]) or None,
-            source=str(f["zrodlo"]) or None,
-            liked_only=bool(f["polubione"]),
-            show_dismissed=bool(f["odrzucone"]),
-        )
-        rows = [r for r in rows if _kcal_match(r, str(f["kcal"]))]
+        found = ordered(f)
+        total = len(found)
+        pages = max(1, -(-total // PAGE_SIZE))
+        pg = min(pages, _page_no(strona))
+        start = (pg - 1) * PAGE_SIZE
+        rows = found[start : start + PAGE_SIZE]
         sources = [
             {
                 "name": name,
@@ -122,6 +147,11 @@ def make_catalog_router(
             rows=rows,
             f=f,
             qs=query(f),
+            pg=pg,
+            pages=pages,
+            total=total,
+            first=start + 1 if total else 0,
+            last=start + len(rows),
             sources=sources,
             notice=notice,
             missing_shown=MISSING_SHOWN,
@@ -139,7 +169,8 @@ def make_catalog_router(
         safe = filters(
             *(given.get(k, [""])[0] for k in ("prog", "kat", "zrodlo", "polubione", "odrzucone", "kcal"))
         )
-        return RedirectResponse(f"../../katalog?{query(safe)}", status_code=303)
+        page_qs = f"&strona={_page_no(given['strona'][0])}" if "strona" in given else ""
+        return RedirectResponse(f"../../katalog?{query(safe)}{page_qs}", status_code=303)
 
     @router.post("/katalog/{recipe_id}/serce")
     def like(recipe_id: int, qs: str = Form(""), detail: str = Form("")) -> Response:

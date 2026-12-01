@@ -226,12 +226,21 @@ def sync_shelf(
 
 
 def stats(store: Store, settings: Settings, today: date) -> list[IngredientStat]:
-    """Składniki z zakupów ze statusem rule/seed/ai/approved, z flagą „prawdopodobnie w domu"."""
+    """Składniki z zakupów ze statusem rule/seed/ai/approved, z flagą „prawdopodobnie w domu".
+
+    Memoizowane w ``store.cache`` po ``data_version``; zwracana lista to kopia.
+    """
+    key = (store.data_version, today, settings.shelf_days)
+    cached = store.cache.get("stats")
+    if cached is not None and cached[0] == key:
+        return list(cached[1])
     mapping: dict[str, tuple[str, Durability | None]] = {}
     for row in store.mappings():
         if row.status in ("rule", "seed", "ai", "approved") and row.ingredient is not None:
             mapping[row.code] = (row.ingredient, row.durability)
-    return build_stats(store.purchases(), mapping, today, settings.shelf_days)
+    result = build_stats(store.purchases(), mapping, today, settings.shelf_days)
+    store.cache["stats"] = (key, result)
+    return list(result)
 
 
 def map_recipe_ingredients(store: Store, ask: AskFn | None) -> int:

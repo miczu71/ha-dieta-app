@@ -140,7 +140,7 @@ def sync_errors(store: Store) -> list[str]:
 
 def queue_size(store: Store) -> int:
     return (
-        len(review_queue(store))
+        store.count_review_queue()
         + store.count_pending_recipe_meta()
         + store.count_pending_ingredient_nutrition()
         + store.count_pending_catalog()

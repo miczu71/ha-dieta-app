@@ -1520,6 +1520,21 @@ class Store:
             "WHERE m.status = 'pending'"
         )
 
+    def count_review_queue(self) -> int:
+        """Liczba wierszy kolejki „Do decyzji” — ten sam warunek co ``web.kupujemy.review_queue``.
+
+        Prefiks ``ing:`` to ``ING_PREFIX`` z ``web.kupujemy`` (import odwrotny dałby cykl, stąd literał).
+        """
+        return self._count(
+            "SELECT COUNT(*) FROM mapping m "
+            "LEFT JOIN purchase p ON p.code = m.code "
+            "LEFT JOIN ingredient i ON i.id = m.ingredient_id "
+            "WHERE (m.status = 'pending' AND (p.name IS NOT NULL "
+            "OR (substr(m.code, 1, 4) = 'ing:' AND COALESCE(m.source_name, '') <> ''))) "
+            "OR (substr(m.code, 1, 4) <> 'ing:' AND m.status IN ('rule', 'seed', 'ai') "
+            "AND i.durability IS NULL AND p.name IS NOT NULL)"
+        )
+
     def is_estimate_pending(self, recipe_id: int) -> bool:
         with closing(self._connect()) as conn:
             row = conn.execute(

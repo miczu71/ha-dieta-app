@@ -387,3 +387,41 @@ def test_sync_errors_all_three_in_label_order(tmp_path: Path) -> None:
     store.set_meta("catalog_sync_error", "A")
     store.set_meta("shelf_sync_error", "B")
     assert sync_errors(store) == ["Katalog cen: A", "Ceny półkowe: B", "Kolejka cen: C"]
+
+
+def test_count_review_queue_matches_review_queue(tmp_path: Path) -> None:
+    _, store = _client(tmp_path)
+    store.replace_purchases(
+        [
+            _purchase("n:1", "pending z zakupem", 1),
+            _purchase("n:5", "bez trwałości", 2),
+            _purchase("n:6", "z trwałością", 3),
+            _purchase("n:7", "wyłączony", 4),
+        ]
+    )
+    store.upsert_ingredient("mleko", "chilled")
+    store.set_mapping("n:1", "pending", None, None, "pending z zakupem")
+    store.set_mapping("n:5", "rule", "sól", None, "bez trwałości")
+    store.set_mapping("n:6", "rule", "mleko", "chilled", "z trwałością")
+    store.set_mapping("n:7", "excluded", None, None, "wyłączony")
+    store.set_mapping("n:8", "pending", None, None, "bez zakupu i nazwy")
+    store.set_mapping("ing:sos", "pending", None, None, "sos pomidorowy")
+    store.set_mapping("ing:pusty", "pending", None, None, "")
+    store.set_mapping("ing:ryz", "seed", "ryż", None, "ryż")
+    store.set_mapping("ing:ai", "ai", "kasza", None, "kasza")
+    assert {r.code for r in review_queue(store)} == {"n:1", "n:5", "ing:sos"}
+    assert store.count_review_queue() == len(review_queue(store)) == 3
+
+
+def test_queue_size_does_not_load_mappings(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from dieta.web.kupujemy import queue_size
+
+    _, store = _client(tmp_path)
+    _seed(store)
+    expected = queue_size(store)
+
+    def forbidden() -> list[object]:
+        raise AssertionError("queue_size nie może wczytywać mappings()")
+
+    monkeypatch.setattr(store, "mappings", forbidden)
+    assert queue_size(store) == expected

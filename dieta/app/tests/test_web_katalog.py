@@ -1,3 +1,4 @@
+import html
 import threading
 from datetime import date, timedelta
 from pathlib import Path
@@ -5,6 +6,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from dieta.catalog import CrawlResult
+from dieta.match import DEFAULT_BASICS
 from dieta.settings import Settings
 from dieta.sources.base import RawIngredient, Recipe
 from dieta.store import RecipeMeta, Store
@@ -188,3 +190,51 @@ def test_queue_includes_recipe_ingredients_and_meta(tmp_path: Path) -> None:
         data={"code": "ing:zagadka", "action": "approve", "ingredient": "zagadka", "durability": "dry"},
     )
     assert store.unlinked_ingredient_names() == []  # zatwierdzony składnik powiązany z przepisem
+
+
+def _many(store: Store, n: int) -> None:
+    for i in range(n):
+        recipe = _recipe(f"m{i}", f"Przepis {i:03d}", ("ryż",))
+        store.upsert_recipe(recipe, RecipeMeta("lunch", 3, True, "rule"))
+
+
+def test_catalog_paginates_50_per_page(tmp_path: Path) -> None:
+    client, store, _ = _client(tmp_path)
+    _many(store, 120)
+    p1 = client.get("/katalog?prog=0")
+    assert p1.text.count('class="dz-recipe-title"') == 50
+    assert "1–50 z 120" in p1.text
+    assert "Następne" in p1.text and "Poprzednie" not in p1.text
+    p3 = client.get("/katalog?prog=0&strona=3")
+    assert p3.text.count('class="dz-recipe-title"') == 20
+    assert "101–120 z 120" in p3.text
+    assert "Poprzednie" in p3.text and "Następne" not in p3.text
+
+
+def test_catalog_page_links_keep_filters(tmp_path: Path) -> None:
+    client, store, _ = _client(tmp_path)
+    _many(store, 60)
+    text = html.unescape(client.get("/katalog?prog=0&kat=lunch").text)
+    assert 'href="katalog?kat=lunch&prog=0&strona=2"' in text
+
+
+def test_catalog_bad_and_out_of_range_page(tmp_path: Path) -> None:
+    client, store, _ = _client(tmp_path)
+    _many(store, 120)
+    assert client.get("/katalog?prog=0&strona=abc").text.count('class="dz-recipe-title"') == 50
+    assert client.get("/katalog?prog=0&strona=99").text.count('class="dz-recipe-title"') == 20
+
+
+def test_catalog_empty_header_without_range(tmp_path: Path) -> None:
+    client, _, _ = _client(tmp_path)
+    assert "Przepisy · " in client.get("/katalog?prog=0").text
+    assert "1–" not in client.get("/katalog?prog=0").text
+
+
+def test_flag_from_list_returns_to_same_page(tmp_path: Path) -> None:
+    client, store, _ = _client(tmp_path)
+    _many(store, 120)
+    rid = store.recipes({}, DEFAULT_BASICS)[0].id
+    r = client.post(f"/katalog/{rid}/serce", data={"qs": "prog=0&strona=2", "detail": ""})
+    assert r.status_code == 303
+    assert r.headers["location"].endswith("katalog?prog=0&strona=2")
