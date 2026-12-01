@@ -634,6 +634,24 @@ class SnackEntry:
 
 
 @dataclass(frozen=True)
+class MealTemplate:
+    """Szablon „Moje posiłki” (wspólny dla obu osób)."""
+
+    id: int
+    name: str
+    slot: str  # slot planu albo ``przekaska``
+
+
+@dataclass(frozen=True)
+class TemplateItem:
+    """Składnik szablonu; gramy liczone dopiero przy użyciu (z bieżącej wagi sztuki)."""
+
+    name: str
+    amount: float
+    unit: str  # g | szt
+
+
+@dataclass(frozen=True)
 class NutritionWrite:
     """Wartości na 100 g do zapisania razem z wpisem."""
 
@@ -1961,22 +1979,7 @@ class Store:
                     ids[name] = self._upsert_ingredient(conn, name, None)
                 return ids[name]
 
-            for n in nutrition:
-                self._upsert_nutrition(
-                    conn,
-                    (
-                        ingredient_id(n.name),
-                        n.kcal,
-                        n.protein,
-                        n.carbs,
-                        n.fat,
-                        n.piece_g,
-                        n.source,
-                        n.confidence,
-                        n.status,
-                        now,
-                    ),
-                )
+            self._write_nutrition(conn, nutrition, ingredient_id, now)
             for entry, items in meals:
                 _check_person(entry.person_id)
                 self._write_meal_log(conn, entry)  # kasuje stare składniki, więc nowe dopiero po nim
@@ -2018,6 +2021,91 @@ class Store:
                         for pos, i in enumerate(items)
                     ],
                 )
+
+    def _write_nutrition(
+        self,
+        conn: sqlite3.Connection,
+        nutrition: Sequence[NutritionWrite],
+        ingredient_id: Callable[[str], int],
+        now: str,
+    ) -> None:
+        for n in nutrition:
+            self._upsert_nutrition(
+                conn,
+                (
+                    ingredient_id(n.name),
+                    n.kcal,
+                    n.protein,
+                    n.carbs,
+                    n.fat,
+                    n.piece_g,
+                    n.source,
+                    n.confidence,
+                    n.status,
+                    now,
+                ),
+            )
+
+    # --- szablony „Moje posiłki” (migracja v13) ---
+
+    def save_own_meal(
+        self,
+        name: str,
+        slot: str,
+        items: Sequence[TemplateItem],
+        nutrition: Sequence[NutritionWrite] = (),
+    ) -> None:
+        """Wartości składników i szablon w jednej transakcji.
+
+        Szablon o tej samej nazwie (``casefold``, więc także polskie znaki) jest nadpisywany.
+        """
+        now = datetime.now().isoformat(timespec="seconds")
+        with closing(self._connect_fk()) as conn, conn:
+            conn.execute("BEGIN")
+
+            def ingredient_id(ingredient: str) -> int:
+                return self._upsert_ingredient(conn, ingredient, None)
+
+            self._write_nutrition(conn, nutrition, ingredient_id, now)
+            key = name.casefold()
+            rows = conn.execute("SELECT id, name FROM own_meal").fetchall()
+            meal_id = next((int(r[0]) for r in rows if str(r[1]).casefold() == key), None)
+            if meal_id is None:
+                cur = conn.execute(
+                    "INSERT INTO own_meal (name, slot, updated_at) VALUES (?,?,?)", (name, slot, now)
+                )
+                meal_id = cur.lastrowid
+            else:
+                conn.execute(
+                    "UPDATE own_meal SET name = ?, slot = ?, updated_at = ? WHERE id = ?",
+                    (name, slot, now, meal_id),
+                )
+                conn.execute("DELETE FROM own_meal_item WHERE own_meal_id = ?", (meal_id,))
+            conn.executemany(
+                "INSERT INTO own_meal_item (own_meal_id, pos, ingredient_id, amount, unit) "
+                "VALUES (?,?,?,?,?)",
+                [(meal_id, pos, ingredient_id(i.name), i.amount, i.unit) for pos, i in enumerate(items)],
+            )
+
+    def own_meals(self) -> list[MealTemplate]:
+        with closing(self._connect()) as conn:
+            rows = conn.execute("SELECT id, name, slot FROM own_meal ORDER BY id").fetchall()
+        return [MealTemplate(*r) for r in rows]
+
+    def own_meal_items(self, meal_id: int) -> list[TemplateItem]:
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT i.name, t.amount, t.unit FROM own_meal_item t "
+                "JOIN ingredient i ON i.id = t.ingredient_id WHERE t.own_meal_id = ? ORDER BY t.pos",
+                (meal_id,),
+            ).fetchall()
+        return [TemplateItem(*r) for r in rows]
+
+    def delete_own_meal(self, meal_id: int) -> bool:
+        """Usuwa szablon z pozycjami; dziennika i przekąsek nie rusza."""
+        with closing(self._connect_fk()) as conn, conn:
+            cur = conn.execute("DELETE FROM own_meal WHERE id = ?", (meal_id,))
+        return cur.rowcount > 0
 
     def _entry_items(self, table: str, where: str, params: tuple[object, ...]) -> list[EntryItem]:
         with closing(self._connect()) as conn:

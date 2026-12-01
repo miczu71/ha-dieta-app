@@ -13,7 +13,7 @@ from dieta.estimate import NutritionSeed, load_nutrition_seed
 from dieta.nutrition_lookup import NutritionValue, fill_ingredient_nutrition
 from dieta.settings import Settings
 from dieta.sources.base import RawIngredient, Recipe
-from dieta.store import Profile, RecipeMeta, SnackEntry, Store
+from dieta.store import Profile, RecipeMeta, SnackEntry, Store, TemplateItem
 from dieta.web.app import create_app
 
 
@@ -293,7 +293,7 @@ class _Form(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         a = {k: v or "" for k, v in attrs}
         if tag == "form":
-            self._inside = a.get("action") == "wpis"
+            self._inside = a.get("action") in ("wpis", "../wpis")
         if not self._inside:
             return
         if tag == "input" and "name" in a:
@@ -645,3 +645,207 @@ def test_conflicting_corrections_of_one_ingredient_are_rejected(tmp_path: Path) 
     assert store.meal_log(date.today(), date.today()) == []
     (value,) = store.ingredient_nutrition().values()
     assert (value.kcal, value.source) == (143.4567, "table")
+
+
+def _save_template(
+    client: TestClient, name: str, *rows: tuple[str, str, str], slot: str = "breakfast"
+) -> httpx.Response:
+    data = _rows(_open(client, slot), *rows) | {"nazwa_szablonu": name}
+    checked = _fields(_submit(client, data, "sprawdz")) | {"nazwa_szablonu": name}
+    return _submit(client, checked, "szablon")
+
+
+def _apply(client: TestClient, template_id: int, slot: str = "breakfast", **extra: str) -> httpx.Response:
+    data = {"dzien": date.today().isoformat(), "osoba": "1", "slot": slot, "szablon": str(template_id)}
+    return client.post("/dzis/szablon", data=data | extra)
+
+
+def _nothing_logged(store: Store) -> bool:
+    today = date.today()
+    return store.meal_log(today, today) == [] and store.snacks(today, today) == []
+
+
+def test_save_template_writes_no_log(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    assert "Z szablonu" not in client.get("/dzis").text
+    page = _save_template(client, "  Moja   jajecznica ", *EGGS)
+    assert page.status_code == 200 and "Zapisano szablon „Moja jajecznica”" in page.text
+    form = _fields(page)
+    assert (form["nazwa0"], form["ilosc0"], form["nazwa_szablonu"]) == ("jajko", "3", "Moja jajecznica")
+    assert "z bazy" in page.text
+    assert _nothing_logged(store)
+    (template,) = store.own_meals()
+    assert (template.name, template.slot) == ("Moja jajecznica", "breakfast")
+    assert [(i.name, i.amount, i.unit) for i in store.own_meal_items(template.id)] == [
+        ("jajka", 3.0, "szt"),
+        ("masło", 10.0, "g"),
+    ]
+    assert {r.source for r in store.ingredient_nutrition().values()} == {"table"}
+    assert "Z szablonu" in client.get("/dzis").text
+
+
+def test_save_template_runs_the_same_checks_as_save(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    data = _rows(_open(client, "breakfast"), *EGGS) | {"nazwa_szablonu": "Jajecznica"}
+    first = _submit(client, data, "szablon")  # wartości z automatu: najpierw tylko podgląd
+    assert "Nic nie zapisano" in first.text and store.own_meals() == []
+    checked = _fields(first)
+    assert checked["nazwa_szablonu"] == "Jajecznica"
+    for name in ("   ", "x" * 81):
+        page = _submit(client, checked | {"nazwa_szablonu": name}, "szablon")
+        assert page.status_code == 200 and 'role="alert"' in page.text
+        assert store.own_meals() == [] and store.ingredient_nutrition() == {}
+    # „też dla” i mnożnik nie mają znaczenia dla szablonu
+    assert "Zapisano szablon" in _submit(client, checked | {"tez": "1", "mnoznik": "x"}, "szablon").text
+    assert len(store.own_meals()) == 1 and _nothing_logged(store)
+
+
+def test_same_name_overwrites_template(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    _save_template(client, "Śniadanie łąkowe", *EGGS)
+    _save_template(client, "ŚNIADANIE  ŁĄKOWE", ("masło", "25", "g"), slot="przekaska")
+    (template,) = store.own_meals()
+    assert (template.name, template.slot) == ("ŚNIADANIE ŁĄKOWE", "przekaska")
+    assert [(i.name, i.amount) for i in store.own_meal_items(template.id)] == [("masło", 25.0)]
+
+
+def test_apply_template_to_slot_and_snack_with_multiplier(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    today = date.today()
+    _save_template(client, "Jajecznica", *EGGS)
+    (template,) = store.own_meals()
+    before = store.ingredient_nutrition()
+    kcal, protein = _expected_eggs()
+
+    resp = _apply(client, template.id, mnoznik="1,5")
+    assert resp.status_code == 303
+    assert resp.headers["location"].startswith("../dzis?")
+    assert _location(resp)["notice"] == ["ok"]
+    (row,) = store.meal_log(today, today)
+    assert (row.title, row.status) == ("Jajecznica", "substitute")
+    assert (row.kcal, row.protein) == (pytest.approx(1.5 * kcal), pytest.approx(1.5 * protein))
+    assert [i.amount for i in store.meal_log_items(today, 1, "breakfast")] == [4.5, 15.0]
+
+    assert _location(_apply(client, template.id, "przekaska", mnoznik=""))["notice"] == ["ok"]
+    (snack,) = store.snacks(today, today)
+    assert (snack.title, snack.kcal) == ("Jajecznica", pytest.approx(kcal))
+    # z ``id`` nadpisuje przekąskę
+    _apply(client, template.id, "przekaska", id=str(snack.id), mnoznik="2")
+    (again,) = store.snacks(today, today)
+    assert (again.id, again.kcal) == (snack.id, pytest.approx(2 * kcal))
+    assert store.ingredient_nutrition() == before
+
+
+def test_template_list_puts_current_slot_first(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    butter = ("masło", "10", "g")
+    for name, slot in (("Zupa", "breakfast"), ("Baton", "przekaska"), ("Łosoś", "breakfast")):
+        _save_template(client, name, butter, slot=slot)
+    _save_template(client, "Arbuz", butter, slot="przekaska")
+    for slot, expected in (
+        ("breakfast", ["Łosoś", "Zupa", "Arbuz", "Baton"]),
+        ("przekaska", ["Arbuz", "Baton", "Łosoś", "Zupa"]),
+    ):
+        text = client.get(f"/wpis?dzien={date.today().isoformat()}&osoba=1&slot={slot}").text
+        section = text[text.index('id="dz-apply"') :]
+        assert sorted(expected, key=lambda n: section.index(f">{n}</button>")) == expected
+
+
+def test_delete_template_keeps_log_and_load_fills_rows(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    today = date.today()
+    _save_template(client, "Jajecznica", *EGGS)
+    (template,) = store.own_meals()
+    _apply(client, template.id)
+    _apply(client, template.id, "przekaska")
+    url = f"/wpis?dzien={today.isoformat()}&osoba=2&slot=przekaska"
+    page = client.get(f"{url}&szablon={template.id}")
+    form = _fields(page)
+    assert (form["nazwa_szablonu"], form["nazwa0"], form["ilosc0"], form["jm0"]) == (
+        "Jajecznica",
+        "jajka",
+        "3",
+        "szt",
+    )
+    assert (form["nazwa1"], form["ilosc1"]) == ("masło", "10")
+    assert _location(client.get(f"{url}&szablon=999"))["notice"] == ["bad"]
+
+    target = {"dzien": today.isoformat(), "osoba": "1", "slot": "breakfast"}
+    resp = client.post("/wpis/usun-szablon", data=target | {"szablon": str(template.id)})
+    assert resp.status_code == 303
+    assert resp.headers["location"] == f"../wpis?dzien={today.isoformat()}&osoba=1&slot=breakfast"
+    assert store.own_meals() == [] and store.own_meal_items(template.id) == []
+    assert len(store.meal_log(today, today)) == 1 and len(store.snacks(today, today)) == 1
+    gone = client.post("/wpis/usun-szablon", data=target | {"szablon": str(template.id)})
+    assert _location(gone)["notice"] == ["bad"]
+
+
+def test_template_without_piece_weight_is_not_logged(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    _exact_row(store)  # wartości są, wagi sztuki brak
+    store.save_own_meal("Bez wagi", "breakfast", [TemplateItem("xyzzy", 2, "szt")])
+    (template,) = store.own_meals()
+    page = _apply(client, template.id, mnoznik="3")
+    assert page.status_code == 200 and "podaj wagę sztuki" in page.text
+    assert "Nic nie zapisano" in page.text and 'action="../wpis"' in page.text
+    # wiersze przemnożone, więc nazwa pusta: zapis szablonu nie nadpisze go przypadkiem
+    form = _fields(page)
+    assert (form["ilosc0"], form["nazwa_szablonu"]) == ("6", "")
+    assert _nothing_logged(store)
+    (value,) = store.ingredient_nutrition().values()
+    assert (value.kcal, value.piece_g, value.source) == (143.4567, None, "table")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"mnoznik": "0"},
+        {"mnoznik": "6"},
+        {"mnoznik": "x"},
+        {"mnoznik": "nan"},
+        {"szablon": "999"},
+        {"szablon": "x"},
+        {"szablon": ""},
+        {"id": "x"},
+        {"osoba": "3"},
+        {"dzien": "zla"},
+    ],
+)
+def test_bad_template_post_writes_nothing(tmp_path: Path, change: dict[str, str]) -> None:
+    client, store = _own_client(tmp_path)
+    _save_template(client, "Masło", ("masło", "10", "g"))
+    (template,) = store.own_meals()
+    assert _location(_apply(client, template.id, **change))["notice"] == ["bad"]
+    assert _nothing_logged(store)
+
+
+def test_apply_template_leaves_dictionary_untouched(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    _exact_row(store)
+    data = _rows(_open(client, "breakfast"), ("xyzzy", "100", "g"))
+    checked = _fields(_submit(client, data, "sprawdz"))
+    _submit(client, checked | {"b0": "13", "nazwa_szablonu": "Ręczny"}, "szablon")
+    (template,) = store.own_meals()
+    before = store.ingredient_nutrition()
+    (value,) = before.values()
+    assert (value.source, value.status) == ("manual", "approved")
+    assert _location(_apply(client, template.id, mnoznik="2"))["notice"] == ["ok"]
+    assert store.ingredient_nutrition() == before
+
+
+def test_template_over_limit_after_multiplier_is_not_logged(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    _save_template(client, "Dużo masła", ("masło", "500", "g"))
+    (template,) = store.own_meals()
+    page = _apply(client, template.id, mnoznik="5")
+    assert page.status_code == 200 and 'role="alert"' in page.text
+    assert _nothing_logged(store)
+
+
+def test_template_name_is_escaped(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    _save_template(client, '<script>"x"</script>', ("masło", "10", "g"))
+    assert len(store.own_meals()) == 1
+    for url in ("/dzis", f"/wpis?dzien={date.today().isoformat()}&osoba=1&slot=breakfast"):
+        text = client.get(url).text
+        assert "&lt;script&gt;" in text and "<script>" not in text

@@ -28,10 +28,12 @@ from dieta.store import (
     PERSON_IDS,
     EntryItem,
     MealLogEntry,
+    MealTemplate,
     NutritionSource,
     NutritionWrite,
     SnackEntry,
     Store,
+    TemplateItem,
 )
 
 SNACK = rz.SNACK_SLOT
@@ -46,6 +48,8 @@ MAX_KCAL_PER_100 = 900.0
 MAX_MACRO_PER_100 = 100.0
 # Źródła, które formularz może przysłać dla niezmienionej wartości z automatu.
 AUTO_SOURCES: tuple[NutritionSource, ...] = ("table", "off", "llm")
+# Kolejność liter do sortowania nazw po polsku.
+_ALPHABET = {c: 1000 + i for i, c in enumerate("aąbcćdeęfghijklłmnńoópqrsśtuvwxyzźż")}
 
 # Atrapa lub prawdziwa kaskada: dla (klucz, nazwa) zwraca znalezione wartości, niczego nie zapisuje.
 Filler = Callable[[Sequence[tuple[int, str]], NutritionSeed], Mapping[int, NutritionValue]]
@@ -237,6 +241,28 @@ def ready_to_save(previews: Sequence[Preview]) -> bool:
     return bool(previews) and all(p.origin in ("db", "form") and line_totals(p) is not None for p in previews)
 
 
+def no_fill(items: Sequence[tuple[int, str]], seed: NutritionSeed) -> Mapping[int, NutritionValue]:
+    """Filler bez automatu (żadnej sieci ani LLM): zostają tylko wartości z bazy."""
+    return {}
+
+
+def clean_name(raw: str) -> str:
+    return " ".join(raw.split())
+
+
+def order_templates(templates: Sequence[MealTemplate], slot: str) -> list[MealTemplate]:
+    """Najpierw szablony z bieżącego slotu, potem reszta; w grupach alfabetycznie."""
+
+    def key(t: MealTemplate) -> tuple[bool, list[int]]:
+        return t.slot != slot, [_ALPHABET.get(c, ord(c)) for c in t.name.casefold()]
+
+    return sorted(templates, key=key)
+
+
+def template_lines(items: Sequence[TemplateItem], factor: float = 1.0) -> list[LineInput]:
+    return [LineInput(i.name, i.amount * factor, i.unit) for i in items]
+
+
 def _piece(seed: NutritionSeed, name: str, known: float | None) -> float | None:
     """Waga sztuki: znana, a gdy jej brak — z tabeli."""
     if known is not None:
@@ -391,6 +417,33 @@ def _nutrition_writes(store: Store, previews: Sequence[Preview]) -> list[Nutriti
     return list(writes.values())
 
 
+def _check_complete(previews: Sequence[Preview]) -> str | None:
+    error = check_count(len(previews)) or check_previews(previews)
+    if error is None and not ready_to_save(previews):
+        error = "Sprawdź i uzupełnij wartości składników."
+    return error
+
+
+def save_template(store: Store, name: str, slot: str, previews: Sequence[Preview]) -> str | None:
+    """Zapisuje poprawione wartości składników i szablon; zwraca komunikat błędu albo None.
+
+    Dziennika ani przekąsek nie rusza.
+    """
+    name = clean_name(name)
+    error = _check_complete(previews)
+    if error is None and not name:
+        error = "Podaj nazwę szablonu."
+    if error is None and len(name) > MAX_NAME_CHARS:
+        error = f"Nazwa szablonu jest za długa (maks. {MAX_NAME_CHARS} znaków)."
+    if error is None:
+        error = check_entry_kcal(sum_totals(previews))
+    if error is not None:
+        return error
+    items = [TemplateItem(p.name, p.amount, p.unit) for p in previews]
+    store.save_own_meal(name, slot, items, _nutrition_writes(store, previews))
+    return None
+
+
 def save(
     store: Store,
     settings: Settings,
@@ -402,14 +455,13 @@ def save(
     *,
     snack_id: int | None = None,
     also_multiplier: float | None = None,
+    title: str | None = None,
 ) -> SaveResult:
     """Zapisuje wpis (opcjonalnie też drugiej osobie, ilości × mnożnik) w jednej transakcji.
 
     Najpierw wszystkie warunki dla wszystkich osób, dopiero potem jeden zapis.
     """
-    error = check_count(len(previews)) or check_previews(previews)
-    if error is None and not ready_to_save(previews):
-        error = "Sprawdź i uzupełnij wartości składników."
+    error = _check_complete(previews)
     if error is None and also_multiplier is not None and not 0 < also_multiplier <= MAX_MULTIPLIER:
         error = f"Mnożnik: liczba większa od 0 do {MAX_MULTIPLIER:g}."
     if error is not None:
@@ -419,7 +471,7 @@ def save(
     if also_multiplier is not None:
         people += [(pid, also_multiplier, None) for pid in PERSON_IDS if pid != person_id]
 
-    title = ", ".join(p.name for p in previews)[:MAX_NAME_CHARS]
+    title = title or ", ".join(p.name for p in previews)[:MAX_NAME_CHARS]
     meals: list[tuple[MealLogEntry, list[EntryItem]]] = []
     snacks: list[tuple[SnackEntry, list[EntryItem]]] = []
     for pid, factor, own_id in people:

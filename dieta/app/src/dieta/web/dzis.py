@@ -24,7 +24,7 @@ from .. import realization as rz
 from ..estimate import load_nutrition_seed
 from ..names import person_name
 from ..settings import Settings
-from ..store import PERSON_IDS, EntryItem, Store
+from ..store import PERSON_IDS, EntryItem, MealTemplate, Store, TemplateItem
 from .kupujemy import queue_size
 
 MIN_YEAR, MAX_YEAR = 2000, 2100  # poza zakresem timedelta(±1 dzień) mogłoby przepełnić datę
@@ -149,8 +149,8 @@ def _show(row: Row, p: om.Preview) -> None:
     row["info"] = info
 
 
-def _stored_rows(items: Sequence[EntryItem]) -> list[Row]:
-    rows = [{**_blank_row(), "nazwa": i.name, "ilosc": _fmt(i.amount), "jm": i.unit} for i in items]
+def _stored_rows(items: Sequence[EntryItem | TemplateItem | om.LineInput], places: int = 2) -> list[Row]:
+    rows = [{**_blank_row(), "nazwa": i.name, "ilosc": _fmt(i.amount, places), "jm": i.unit} for i in items]
     return rows + [_blank_row() for _ in range(max(MIN_ROWS - len(rows), 1))]
 
 
@@ -190,6 +190,9 @@ def make_dzis_router(
         totals: om.Totals | None = None,
         also: bool = False,
         multiplier: str = "1",
+        template_name: str = "",
+        message: str = "",
+        root: str = "",
     ) -> Response:
         other = next(pid for pid in PERSON_IDS if pid != person)
         return templates.TemplateResponse(
@@ -213,12 +216,25 @@ def make_dzis_router(
                 "totals": totals,
                 "also": also,
                 "multiplier": multiplier,
+                "template_name": template_name,
+                "message": message,
+                "root": root,
+                "saved": om.order_templates(store.own_meals(), slot),
             },
         )
 
+    def find_template(raw: str) -> MealTemplate | None:
+        meal_id = _int(raw)
+        return next((t for t in store.own_meals() if t.id == meal_id), None)
+
     @router.get("/wpis")
     def entry_page(
-        request: Request, dzien: str = "", osoba: str = "", slot: str = "", id: str = ""
+        request: Request,
+        dzien: str = "",
+        osoba: str = "",
+        slot: str = "",
+        id: str = "",
+        szablon: str = "",
     ) -> Response:
         today = date.today()
         day = _strict_day(dzien)
@@ -229,6 +245,12 @@ def make_dzis_router(
         notice, target = rz.entry_target(store, settings, day, person, slot, today, snack_id=snack_id)
         if target is None:
             return go(day, notice, "")
+        if szablon:
+            template = find_template(szablon)
+            if template is None:
+                return go(day, rz.NOTICE_BAD, "")
+            rows = _stored_rows(store.own_meal_items(template.id), 8)
+            return wpis_page(request, day, person, slot, snack_id, rows, template_name=template.name)
         if slot != om.SNACK:
             items = store.meal_log_items(day, person, slot)
         else:
@@ -252,8 +274,9 @@ def make_dzis_router(
         also = data.get("tez") == "1"
         multiplier = data.get("mnoznik", "1")
         rows = _read_rows(data) or [_blank_row()]
+        template_name = data.get("nazwa_szablonu", "")
 
-        def page(error: str = "", totals: om.Totals | None = None) -> Response:
+        def page(error: str = "", totals: om.Totals | None = None, message: str = "") -> Response:
             return wpis_page(
                 request,
                 day,
@@ -265,6 +288,8 @@ def make_dzis_router(
                 totals=totals,
                 also=also,
                 multiplier=multiplier,
+                template_name=template_name,
+                message=message,
             )
 
         if action == "wiecej":
@@ -277,13 +302,25 @@ def make_dzis_router(
         for row, preview in zip(filter(_filled, rows), previews, strict=True):
             _show(row, preview)
         totals = om.sum_totals(previews)
-        if action != "zapisz":
+        if action not in ("zapisz", "szablon"):
             return page(om.check_previews(previews) or "", totals)
         error = om.check_previews(previews)
         if error is None and not om.ready_to_save(previews):
             error = "Nic nie zapisano. Sprawdź wartości, uzupełnij braki i zapisz ponownie."
         if error is not None:
             return page(error, totals)
+        if action == "szablon":
+            error = om.save_template(store, template_name, slot, previews)
+            if error is not None:
+                return page(error, totals)
+            template_name = om.clean_name(template_name)
+            # wiersze od nowa z bazy, żeby kolejne poprawki liczyły się od zapisanych wartości
+            lines = [om.LineInput(p.name, p.amount, p.unit) for p in previews]
+            for row, preview in zip(
+                filter(_filled, rows), om.resolve(store, seed, lines, om.no_fill), strict=True
+            ):
+                _show(row, preview)
+            return page(totals=totals, message=f"Zapisano szablon „{template_name}”.")
         factor = None
         if also:
             factor = om.parse_number(multiplier or "1")
@@ -307,6 +344,78 @@ def make_dzis_router(
             return page(f"Nic nie zapisano. {who}: {NOTICE_TEXT[result.notice]}", totals)
         return go(day, result.notice, "")
 
+    @router.post("/dzis/szablon")
+    def log_template(
+        request: Request,
+        dzien: str = Form(""),
+        osoba: str = Form(""),
+        slot: str = Form(""),
+        id: str = Form(""),
+        szablon: str = Form(""),
+        mnoznik: str = Form(""),
+    ) -> Response:
+        """Wpis z szablonu jednym POST-em; wartości tylko z bazy, bez zapisu do słownika."""
+        today = date.today()
+        day = _strict_day(dzien)
+        if day is None or (id and _int(id) is None):
+            return go(day or today, rz.NOTICE_BAD)
+        person = _int(osoba) or 0
+        snack_id = _int(id) if slot == om.SNACK else None
+        notice, target = rz.entry_target(store, settings, day, person, slot, today, snack_id=snack_id)
+        if target is None:
+            return go(day, notice)
+        template = find_template(szablon)
+        factor = om.parse_number(mnoznik.strip() or "1")
+        if template is None or factor is None or not 0 < factor <= om.MAX_MULTIPLIER:
+            return go(day, rz.NOTICE_BAD)
+        lines = om.template_lines(store.own_meal_items(template.id), factor)
+        previews = om.resolve(store, seed, lines, om.no_fill)
+        result = om.save(
+            store, settings, day, person, slot, previews, today, snack_id=snack_id, title=template.name
+        )
+        if result.error is None:
+            return go(day, result.notice)
+        rows = _stored_rows(lines, 8)
+        for row, preview in zip(filter(_filled, rows), previews, strict=True):
+            _show(row, preview)
+        return wpis_page(
+            request,
+            day,
+            person,
+            slot,
+            snack_id,
+            rows,
+            error=f"Nic nie zapisano. {result.error}",
+            totals=om.sum_totals(previews),
+            # bez nazwy szablonu: wiersze są już przemnożone i „Zapisz jako szablon” nie może go nadpisać
+            root="../",
+        )
+
+    @router.post("/wpis/usun-szablon")
+    def delete_template(
+        dzien: str = Form(""),
+        osoba: str = Form(""),
+        slot: str = Form(""),
+        id: str = Form(""),
+        szablon: str = Form(""),
+    ) -> Response:
+        today = date.today()
+        day = _strict_day(dzien)
+        if day is None or (id and _int(id) is None):
+            return go(day or today, rz.NOTICE_BAD)
+        person = _int(osoba) or 0
+        snack_id = _int(id) if slot == om.SNACK else None
+        notice, target = rz.entry_target(store, settings, day, person, slot, today, snack_id=snack_id)
+        if target is None:
+            return go(day, notice)
+        template = find_template(szablon)
+        if template is None or not store.delete_own_meal(template.id):
+            return go(day, rz.NOTICE_BAD)
+        params = {"dzien": day.isoformat(), "osoba": person, "slot": slot}
+        if snack_id is not None:
+            params["id"] = snack_id
+        return RedirectResponse(f"../wpis?{urlencode(params)}", status_code=303)
+
     @router.post("/dzis/usun-przekaske")
     def delete_snack(dzien: str = Form(""), osoba: str = Form(""), id: str = Form("")) -> Response:
         today = date.today()
@@ -322,6 +431,7 @@ def make_dzis_router(
         day = _strict_day(dzien) or today
         view = rz.day_log(store, settings, day, today)
         labels = [person_name(store, settings, pid) for pid in PERSON_IDS]
+        saved = store.own_meals()
         slots = []
         for slot in planner.SLOTS:
             meal = next((m for m in view.meals if m.slot == slot), None)
@@ -336,6 +446,7 @@ def make_dzis_router(
                 "page_title": "Dziś",
                 "v": view,
                 "slots": slots,
+                "saved": {s: om.order_templates(saved, s) for s in (*planner.SLOTS, om.SNACK)},
                 "is_today": day == today,
                 "week": svc.monday(day),
                 "prev_day": day - timedelta(days=1),

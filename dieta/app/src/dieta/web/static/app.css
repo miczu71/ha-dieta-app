@@ -248,6 +248,11 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font-sans)
 @media (min-width:560px){.dz-entry-values{grid-template-columns:repeat(5,minmax(0,1fr))}}
 .dz-entry-values input{width:100%}
 .dz-entry-info{grid-column:1/-1;margin:0}
+.dz-entry-template{display:flex;gap:var(--space-2);flex-wrap:wrap;align-items:flex-end}
+.dz-entry-template label{flex:1 1 12em}
+.dz-sub-form>form.dz-templates,.dz-templates{display:flex;gap:var(--space-2);flex-wrap:wrap;align-items:flex-end}
+.dz-templates+.dz-list{margin-top:var(--space-3)}
+.dz-templates .dz-btn,.dz-template-name{max-width:100%;overflow-wrap:anywhere;text-align:left}
 .dz-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px}
 .dz-table th,.dz-table td{padding:var(--space-2) var(--space-1);border-top:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}
 .dz-table tfoot th,.dz-table tfoot td{border-top:2px solid var(--line)}

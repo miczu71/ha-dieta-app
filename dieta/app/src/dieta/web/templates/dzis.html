@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_szablony.html" import template_picker %}
 {% macro por(x) %}{{ ('%.1f' % x).replace('.', ',') }}{% endmacro %}
 {% macro kc(x) %}{{ '%.0f' % x }}{% endmacro %}
 {% macro hidden(pid, slot) %}
@@ -77,6 +78,7 @@
             <button class="dz-btn dz-btn--ghost dz-tap" type="submit" name="stan" value="reset">Cofnij</button>
           </form>
           <a class="dz-btn dz-btn--ghost dz-tap" href="{{ entry_url(pids[idx], m.slot) }}">{% if mp.status == 'substitute' and mp.has_items %}Edytuj{% else %}Zamiennik{% endif %}</a>
+          {{ template_picker(saved[m.slot], v.day, pids[idx], m.slot) }}
           <details class="dz-sub-form">
             <summary class="dz-btn dz-btn--ghost dz-tap">Ręcznie kcal</summary>
             <form method="post" action="dzis/odhacz">
@@ -114,6 +116,7 @@
             {% if o.own %}<button class="dz-btn dz-btn--ghost dz-tap" type="submit" name="stan" value="pominiete">Pominięte</button>{% endif %}
             <button class="dz-btn dz-btn--ghost dz-tap" type="submit" name="stan" value="reset">Cofnij</button>
           </form>
+          {% if o.own %}{{ template_picker(saved[o.slot], v.day, o.person_id, o.slot) }}{% endif %}
         </div>
         {% endif %}
       </div>
@@ -153,7 +156,12 @@
         {% endfor %}
       </ul>
       {% endif %}
-      {% if v.in_window %}<div class="dz-log-actions"><a class="dz-btn dz-btn--ghost dz-tap" href="{{ entry_url(pids[idx], 'przekaska') }}">Dodaj przekąskę</a></div>{% endif %}
+      {% if v.in_window %}
+      <div class="dz-log-actions">
+        <a class="dz-btn dz-btn--ghost dz-tap" href="{{ entry_url(pids[idx], 'przekaska') }}">Dodaj przekąskę</a>
+        {{ template_picker(saved['przekaska'], v.day, pids[idx], 'przekaska') }}
+      </div>
+      {% endif %}
     </div>
     {% endif %}
   {% endfor %}

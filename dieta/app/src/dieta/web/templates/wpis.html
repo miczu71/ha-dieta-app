@@ -1,15 +1,14 @@
 {% extends "base.html" %}
+{% from "_szablony.html" import target_fields, portion_field %}
 {% macro por(x) %}{{ ('%.1f' % x).replace('.', ',') }}{% endmacro %}
 {% block content %}
-<p class="dz-sub"><a class="dz-link dz-tap" href="dzis?dzien={{ day.isoformat() }}">Wróć do dnia</a></p>
+<p class="dz-sub"><a class="dz-link dz-tap" href="{{ root }}dzis?dzien={{ day.isoformat() }}">Wróć do dnia</a></p>
 <section class="dz-card" aria-label="{{ slot_label }}">
   <h2 class="dz-eyebrow dz-eyebrow--flush">{{ slot_label }} · {{ label }} · {{ day_name }} {{ day.day }}.{{ '%02d' % day.month }}</h2>
+  {% if message %}<p class="dz-ok" role="status">{{ message }}</p>{% endif %}
   {% if error %}<p class="dz-ok" role="alert">{{ error }}</p>{% endif %}
-  <form class="dz-entry" method="post" action="wpis">
-    <input type="hidden" name="dzien" value="{{ day.isoformat() }}">
-    <input type="hidden" name="osoba" value="{{ person }}">
-    <input type="hidden" name="slot" value="{{ slot }}">
-    {% if snack_id is not none %}<input type="hidden" name="id" value="{{ snack_id }}">{% endif %}
+  <form class="dz-entry" method="post" action="{{ root }}wpis">
+    {{ target_fields(day, person, slot, snack_id) }}
     {# Enter w polu wysyła pierwszy przycisk formularza: ma to być podgląd, nigdy zapis. #}
     <button type="submit" name="akcja" value="sprawdz" hidden>Sprawdź</button>
     <datalist id="skladniki">
@@ -47,6 +46,10 @@
     {% endif %}
     <label class="dz-check"><input type="checkbox" name="tez" value="1"{% if also %} checked{% endif %}> Zapisz też dla: {{ other_label }}</label>
     <label>Porcja drugiej osoby (mnożnik) <input name="mnoznik" value="{{ multiplier }}" inputmode="decimal"></label>
+    <div class="dz-entry-template">
+      <label>Nazwa szablonu <input name="nazwa_szablonu" value="{{ template_name }}" maxlength="80" autocomplete="off"></label>
+      <button class="dz-btn dz-btn--ghost dz-tap" type="submit" name="akcja" value="szablon">Zapisz jako szablon</button>
+    </div>
     <div class="dz-log-actions">
       <button class="dz-btn dz-tap" type="submit" name="akcja" value="zapisz">Zapisz</button>
       <button class="dz-btn dz-btn--ghost dz-tap" type="submit" name="akcja" value="sprawdz">Sprawdź</button>
@@ -54,4 +57,28 @@
     </div>
   </form>
 </section>
+{% if saved %}
+<section class="dz-card" aria-label="Szablony">
+  <h2 class="dz-eyebrow dz-eyebrow--flush">Z szablonu</h2>
+  <form class="dz-templates" id="dz-apply" method="post" action="{{ root }}dzis/szablon">
+    {{ target_fields(day, person, slot, snack_id) }}
+    {{ portion_field() }}
+  </form>
+  <ul class="dz-list">
+    {% for t in saved %}
+    <li class="dz-item">
+      <button class="dz-btn dz-tap dz-template-name" type="submit" form="dz-apply" name="szablon" value="{{ t.id }}">{{ t.name }}</button>
+      <span class="dz-log-actions">
+        <a class="dz-btn dz-btn--ghost dz-tap" href="{{ root }}wpis?dzien={{ day.isoformat() }}&amp;osoba={{ person }}&amp;slot={{ slot }}{% if snack_id is not none %}&amp;id={{ snack_id }}{% endif %}&amp;szablon={{ t.id }}">Wczytaj</a>
+        <form method="post" action="{{ root }}wpis/usun-szablon">
+          {{ target_fields(day, person, slot, snack_id) }}
+          <input type="hidden" name="szablon" value="{{ t.id }}">
+          <button class="dz-btn dz-btn--ghost dz-tap" type="submit">Usuń</button>
+        </form>
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
 {% endblock %}

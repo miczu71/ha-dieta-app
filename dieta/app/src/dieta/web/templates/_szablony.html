@@ -1,0 +1,28 @@
+{# Wspólne dla „Dziś” i „Wpis”: ukryte pola i lista szablonów do wpisu jednym dotknięciem. #}
+{% macro target_fields(day, person, slot, snack_id=none) %}
+<input type="hidden" name="dzien" value="{{ day.isoformat() }}">
+<input type="hidden" name="osoba" value="{{ person }}">
+<input type="hidden" name="slot" value="{{ slot }}">
+{% if snack_id is not none %}<input type="hidden" name="id" value="{{ snack_id }}">{% endif %}
+{% endmacro %}
+
+{# Wyłączony pierwszy przycisk: Enter w polu mnożnika niczego nie wysyła. #}
+{% macro portion_field() %}
+<button type="submit" disabled hidden></button>
+<label>Porcja (mnożnik) <input name="mnoznik" value="1" inputmode="decimal"></label>
+{% endmacro %}
+
+{% macro template_picker(saved, day, person, slot) %}
+{% if saved %}
+<details class="dz-sub-form">
+  <summary class="dz-btn dz-btn--ghost dz-tap">Z szablonu</summary>
+  <form class="dz-templates" method="post" action="dzis/szablon">
+    {{ target_fields(day, person, slot) }}
+    {{ portion_field() }}
+    {% for t in saved %}
+    <button class="dz-btn dz-btn--ghost dz-tap" type="submit" name="szablon" value="{{ t.id }}">{{ t.name }}</button>
+    {% endfor %}
+  </form>
+</details>
+{% endif %}
+{% endmacro %}
