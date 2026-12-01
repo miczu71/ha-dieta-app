@@ -48,12 +48,14 @@
 </section>
 {% endif %}
 
-{% if v.meals %}
+{% macro entry_url(pid, slot) %}wpis?dzien={{ v.day.isoformat() }}&amp;osoba={{ pid }}&amp;slot={{ slot }}{% endmacro %}
+{% if slots %}
 <section class="dz-card" aria-label="Posiłki dnia">
 <ol class="dz-meal-log">
-{% for m in v.meals %}
+{% for slot, m, own in slots %}
   <li>
-    <span class="dz-eyebrow">{{ m.slot_label }}{% if m.session_days > 1 %} · sesja {{ m.session_days }} dni{% endif %}</span>
+    <span class="dz-eyebrow">{{ m.slot_label if m else own[0].slot_label }}{% if m and m.session_days > 1 %} · sesja {{ m.session_days }} dni{% endif %}</span>
+    {% if m %}
     <b class="dz-meal-title"><a class="dz-link" href="katalog/{{ m.recipe_id }}">{{ m.title }}</a></b>
     {% for idx in range(2) %}
       {% set mp = m.per_person[idx] %}
@@ -74,8 +76,9 @@
             <button class="dz-btn dz-btn--ghost dz-tap" type="submit" name="stan" value="pominiete">Pominięte</button>
             <button class="dz-btn dz-btn--ghost dz-tap" type="submit" name="stan" value="reset">Cofnij</button>
           </form>
+          <a class="dz-btn dz-btn--ghost dz-tap" href="{{ entry_url(pids[idx], m.slot) }}">{% if mp.status == 'substitute' and mp.has_items %}Edytuj{% else %}Zamiennik{% endif %}</a>
           <details class="dz-sub-form">
-            <summary class="dz-btn dz-btn--ghost dz-tap">Zamiennik</summary>
+            <summary class="dz-btn dz-btn--ghost dz-tap">Ręcznie kcal</summary>
             <form method="post" action="dzis/odhacz">
               {{ hidden(pids[idx], m.slot) }}
               <label>Nazwa zamiennika <input name="nazwa" maxlength="80" required></label>
@@ -93,11 +96,67 @@
       </div>
       {% endif %}
     {% endfor %}
+    {% endif %}
+    {% for o in own %}
+      {% set idx = pids.index(o.person_id) %}
+      <div class="dz-log-row">
+        <span class="dz-num">{{ labels[idx] }}{% if o.own %} · własny posiłek{% endif %}{% if o.budget_kcal is not none %} · ~{{ kc(o.budget_kcal) }} kcal{% endif %}</span>
+        <span class="dz-state">
+          {% if o.status is none %}<span class="dz-chip dz-chip--plain">bez odpowiedzi</span>
+          {% elif o.status == 'skipped' %}<span class="dz-chip dz-chip--plain">pominięte</span>
+          {% else %}<span class="dz-chip">{% if o.status == 'eaten' %}zjedzone · {% endif %}{{ o.title }} · {{ kc(o.kcal or 0) }} kcal</span>{% endif %}
+        </span>
+        {% if v.in_window %}
+        <div class="dz-log-actions">
+          {% if o.own %}<a class="dz-btn dz-tap" href="{{ entry_url(o.person_id, o.slot) }}">{% if o.status == 'substitute' %}Edytuj{% else %}Wpisz{% endif %}</a>{% endif %}
+          <form method="post" action="dzis/odhacz">
+            {{ hidden(o.person_id, o.slot) }}
+            {% if o.own %}<button class="dz-btn dz-btn--ghost dz-tap" type="submit" name="stan" value="pominiete">Pominięte</button>{% endif %}
+            <button class="dz-btn dz-btn--ghost dz-tap" type="submit" name="stan" value="reset">Cofnij</button>
+          </form>
+        </div>
+        {% endif %}
+      </div>
+    {% endfor %}
   </li>
 {% endfor %}
 </ol>
 </section>
-{% else %}
+{% elif not (v.snacks[0] or v.snacks[1]) %}
 <p class="dz-sub">Brak posiłków tego dnia.</p>
+{% endif %}
+
+{% if v.people[0] or v.people[1] or v.snacks[0] or v.snacks[1] %}
+<section class="dz-card" aria-label="Przekąski">
+  <h2 class="dz-eyebrow dz-eyebrow--flush">Przekąski</h2>
+  {% for idx in range(2) %}
+    {% if v.people[idx] or v.snacks[idx] %}
+    <div class="dz-log-row dz-snacks">
+      <span class="dz-num">{{ labels[idx] }}</span>
+      {% if v.snacks[idx] %}
+      <ul class="dz-list">
+        {% for s in v.snacks[idx] %}
+        <li class="dz-item">
+          <span class="dz-item-main"><span class="dz-snack-title">{{ s.title }}</span> <span class="dz-num">{{ kc(s.kcal) }} kcal</span></span>
+          {% if v.in_window %}
+          <span class="dz-log-actions">
+            <a class="dz-btn dz-btn--ghost dz-tap" href="{{ entry_url(pids[idx], 'przekaska') }}&amp;id={{ s.id }}">Edytuj</a>
+            <form method="post" action="dzis/usun-przekaske">
+              <input type="hidden" name="dzien" value="{{ v.day.isoformat() }}">
+              <input type="hidden" name="osoba" value="{{ pids[idx] }}">
+              <input type="hidden" name="id" value="{{ s.id }}">
+              <button class="dz-btn dz-btn--ghost dz-tap" type="submit">Usuń</button>
+            </form>
+          </span>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      {% if v.in_window %}<div class="dz-log-actions"><a class="dz-btn dz-btn--ghost dz-tap" href="{{ entry_url(pids[idx], 'przekaska') }}">Dodaj przekąskę</a></div>{% endif %}
+    </div>
+    {% endif %}
+  {% endfor %}
+</section>
 {% endif %}
 {% endblock %}

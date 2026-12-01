@@ -214,3 +214,74 @@ def test_week_balance_without_plan(tmp_path: Path) -> None:
     assert bal.plan_status is None
     assert bal.people[0] is not None and bal.people[0].leftover_portions == 0
     assert bal.people[0].unanswered == 0
+
+
+def _own_setup(tmp_path: Path, *, approve: bool = True) -> tuple[Store, Settings]:
+    """Osoba 1 je własne śniadanie (plan wygenerowany już z tym ustawieniem)."""
+    settings = Settings(data_dir=tmp_path, log_level="info", dev=True)
+    store = Store(settings.db_path)
+    _demo(store, (1, 2))
+    store.set_own_slots(1, ["breakfast"])
+    svc.generate(store, settings, WEEK, seed=1)
+    if approve:
+        svc.approve(store, WEEK)
+    return store, settings
+
+
+def test_own_slot_counts_as_unanswered_only_in_approved_week(tmp_path: Path) -> None:
+    store, settings = _own_setup(tmp_path)
+    assert rz.unanswered_for(store, WEEK, TODAY) == {1: 3, 2: 3}
+    log = rz.day_log(store, settings, WEEK, TODAY)
+    (own,) = log.own
+    assert (own.person_id, own.slot, own.own, own.status) == (1, "breakfast", True, None)
+    p1 = log.people[0]
+    assert p1 is not None and p1.unanswered == 3
+    assert own.budget_kcal == pytest.approx(p1.target_kcal * settings.slot_breakfast_pct / 100)
+    week = rz.week_balance(store, settings, WEEK, TODAY).people[0]
+    assert week is not None and week.unanswered == 9
+
+    assert rz.mark(store, settings, WEEK, 1, "breakfast", "skipped", TODAY).notice == "ok"
+    assert rz.unanswered_for(store, WEEK, TODAY) == {1: 2, 2: 3}
+
+    plan = store.plan(WEEK)
+    assert plan is not None
+    store.set_plan_status(plan.id, "draft")
+    assert rz.unanswered_for(store, WEEK + timedelta(days=1), TODAY) == {1: 0, 2: 0}
+
+
+def test_own_slot_without_plan_skip_and_clear(tmp_path: Path) -> None:
+    store, settings = _own_setup(tmp_path)
+    day = WEEK - timedelta(days=3)  # tydzień bez planu: sloty własne z profilu
+    assert [(o.person_id, o.slot) for o in rz.day_log(store, settings, day, TODAY).own] == [(1, "breakfast")]
+    assert rz.mark(store, settings, day, 1, "breakfast", "skipped", TODAY).notice == "ok"
+    (row,) = store.meal_log(day, day)
+    assert (row.status, row.recipe_id, row.title, row.kcal) == ("skipped", None, "śniadanie", 0.0)
+    assert rz.mark(store, settings, day, 1, "breakfast", "eaten", TODAY).notice == rz.NOTICE_NO_PLAN
+    assert rz.mark(store, settings, day, 2, "breakfast", "skipped", TODAY).notice == rz.NOTICE_NO_PLAN
+    assert rz.clear(store, day, 1, "breakfast", TODAY).notice == "ok"
+    assert store.meal_log(day, day) == []
+
+
+def test_entry_target_rules(tmp_path: Path) -> None:
+    store, settings = _own_setup(tmp_path, approve=False)
+    assert rz.entry_target(store, settings, WEEK, 1, "breakfast", TODAY) == ("ok", rz.Target())
+    assert rz.entry_target(store, settings, WEEK, 1, "lunch", TODAY)[0] == rz.NOTICE_NOT_APPROVED
+    assert rz.entry_target(store, settings, WEEK, 1, "przekaska", TODAY) == ("ok", rz.Target())
+    old = TODAY - timedelta(days=8)
+    assert rz.entry_target(store, settings, old, 1, "przekaska", TODAY)[0] == rz.NOTICE_OUT_OF_WINDOW
+    assert rz.entry_target(store, settings, WEEK, 1, "przekaska", TODAY, snack_id=7)[0] == rz.NOTICE_BAD
+    svc.approve(store, WEEK)
+    notice, target = rz.entry_target(store, settings, WEEK, 2, "breakfast", TODAY)
+    assert notice == "ok" and target is not None
+    assert target.recipe_id is not None
+    assert target.portions == _meal(store, WEEK, "breakfast").p2_portions
+    assert rz.entry_target(store, settings, WEEK, 2, "snack1", TODAY)[0] == rz.NOTICE_NO_MEAL
+
+
+def test_logged_row_stays_visible_after_own_mode_off(tmp_path: Path) -> None:
+    store, settings = _own_setup(tmp_path)
+    day = WEEK - timedelta(days=3)
+    rz.mark(store, settings, day, 1, "breakfast", "skipped", TODAY)
+    store.set_own_slots(1, [])
+    (row,) = rz.day_log(store, settings, day, TODAY).own
+    assert (row.own, row.status, row.budget_kcal) == (False, "skipped", None)

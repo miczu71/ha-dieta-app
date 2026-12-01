@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from dieta.store import _MIGRATIONS, MealLogEntry, Store
+from dieta.store import _MIGRATIONS, EntryItem, MealLogEntry, NutritionWrite, SnackEntry, Store
 
 
 def _entry(
@@ -126,3 +126,51 @@ def test_overwrite_and_clear_drop_meal_log_items_of_that_row_only(tmp_path: Path
 
     store.clear_meal_log(day, 1, "dinner")
     assert _item_slots(path) == []
+
+
+DAY = date(2026, 11, 23)
+
+
+def _own(person: int = 1) -> MealLogEntry:
+    return MealLogEntry(DAY, person, "lunch", "substitute", None, "jajka", None, 200.0, 1.0, 2.0, 3.0)
+
+
+def test_save_entries_overwrites_items_and_creates_ingredients(tmp_path: Path) -> None:
+    store = Store(tmp_path / "d.db")
+    butter = EntryItem("masło", 10, "g", 10)
+    value = NutritionWrite("jajka", 143, 12.6, 0.7, 9.5, 55, "table", "high", "auto")
+    store.save_entries([(_own(), [EntryItem("jajka", 3, "szt", 165), butter])], [], [value])
+    assert store.meal_log_items(DAY, 1, "lunch") == [EntryItem("jajka", 3, "szt", 165), butter]
+    assert [r.name for r in store.ingredient_nutrition().values()] == ["jajka"]
+    assert store.meal_log_item_keys(DAY) == {(1, "lunch")}
+
+    store.save_entries([(_own(), [butter])], [])
+    assert store.meal_log_items(DAY, 1, "lunch") == [butter]
+
+
+def test_save_entries_is_one_transaction(tmp_path: Path) -> None:
+    store = Store(tmp_path / "d.db")
+    item = EntryItem("masło", 10, "g", 10)
+    value = NutritionWrite("masło", 740, 0.7, 0.6, 82, None, "table", "high", "auto")
+    foreign = SnackEntry(999, DAY, 1, "masło", 74.0, None, None, None)
+    with pytest.raises(LookupError):
+        store.save_entries([(_own(), [item])], [(foreign, [item])], [value])
+    assert store.meal_log(DAY, DAY) == []
+    assert store.ingredient_names() == {} and store.ingredient_nutrition() == {}
+
+
+def test_snack_edit_and_delete_check_owner(tmp_path: Path) -> None:
+    store = Store(tmp_path / "d.db")
+    item = EntryItem("masło", 10, "g", 10)
+    new = SnackEntry(None, DAY, 1, "masło", 74.0, 0.1, 8.2, 0.1)
+    store.save_entries([], [(new, [item]), (new, [item])])
+    first, second = store.snacks(DAY, DAY)
+    edited = dataclasses.replace(first, title="inne", kcal=10.0)
+    store.save_entries([], [(edited, [EntryItem("ryż", 5, "g", 5)])])
+    assert store.snacks(DAY, DAY) == [edited, second]
+    assert [i.name for i in store.snack_items(edited.id or 0)] == ["ryż"]
+    assert not store.delete_snack(edited.id or 0, DAY, 2)
+    assert not store.delete_snack(edited.id or 0, date(2026, 11, 24), 1)
+    assert store.delete_snack(edited.id or 0, DAY, 1)
+    assert store.snacks(DAY, DAY) == [second]
+    assert store.snack_items(edited.id or 0) == []

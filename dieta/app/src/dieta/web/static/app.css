@@ -236,6 +236,18 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font-sans)
 .dz-sub-form>form{display:grid;gap:var(--space-2);grid-template-columns:1fr;margin-top:var(--space-2)}
 @media (min-width:560px){.dz-sub-form>form{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .dz-sub-form>form .dz-btn{justify-self:start}
+.dz-snacks{margin-top:var(--space-3)}
+.dz-snack-title{overflow-wrap:anywhere}
+.dz-log-actions form{margin:0}
+
+/* E10: Wpis własnego posiłku i przekąski */
+.dz-entry{display:grid;gap:var(--space-3)}
+.dz-entry-row{display:grid;gap:var(--space-2);grid-template-columns:minmax(0,1fr) 5.5em 5em;align-items:end;padding-bottom:var(--space-2);border-bottom:1px solid var(--line)}
+.dz-entry-row>label input,.dz-entry-row>label select{width:100%}
+.dz-entry-values{grid-column:1/-1;display:grid;gap:var(--space-2);grid-template-columns:repeat(2,minmax(0,1fr))}
+@media (min-width:560px){.dz-entry-values{grid-template-columns:repeat(5,minmax(0,1fr))}}
+.dz-entry-values input{width:100%}
+.dz-entry-info{grid-column:1/-1;margin:0}
 .dz-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px}
 .dz-table th,.dz-table td{padding:var(--space-2) var(--space-1);border-top:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}
 .dz-table tfoot th,.dz-table tfoot td{border-top:2px solid var(--line)}

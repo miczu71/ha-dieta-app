@@ -1,14 +1,35 @@
+from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
+from dieta import own_meals, shopping
+from dieta.estimate import NutritionSeed, load_nutrition_seed
+from dieta.nutrition_lookup import NutritionValue, fill_ingredient_nutrition
 from dieta.settings import Settings
 from dieta.sources.base import RawIngredient, Recipe
-from dieta.store import Profile, RecipeMeta, Store
+from dieta.store import Profile, RecipeMeta, SnackEntry, Store
 from dieta.web.app import create_app
+
+
+def _table_filler(settings: Settings) -> own_meals.Filler:
+    def fill(items: Sequence[tuple[int, str]], seed: NutritionSeed) -> Mapping[int, NutritionValue]:
+        found: dict[int, NutritionValue] = {}
+        fill_ingredient_nutrition(items, seed, None, None, found.__setitem__)
+        return found
+
+    return fill
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Wartości składników w testach tylko z tabeli: bez Open Food Facts i LLM."""
+    monkeypatch.setattr(own_meals, "default_filler", _table_filler)
 
 
 def _recipe(sid: str, title: str, kcal: float) -> Recipe:
@@ -258,3 +279,369 @@ def test_out_of_range_dates_do_not_crash(tmp_path: Path) -> None:
     assert client.get("/bilans?tydzien=9999-12-27").status_code == 200
     resp = client.post("/dzis/odhacz", data={"dzien": date.today().isoformat(), "osoba": "9" * 5000})
     assert resp.status_code == 303
+
+
+class _Form(HTMLParser):
+    """Pola formularza wpisu tak, jak wysłałaby je przeglądarka bez JavaScriptu."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.data: dict[str, str] = {}
+        self._inside = False
+        self._select = ""
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        a = {k: v or "" for k, v in attrs}
+        if tag == "form":
+            self._inside = a.get("action") == "wpis"
+        if not self._inside:
+            return
+        if tag == "input" and "name" in a:
+            if a.get("type") != "checkbox" or "checked" in a:
+                self.data[a["name"]] = a.get("value", "")
+        elif tag == "select":
+            self._select = a["name"]
+        elif tag == "option" and self._select and "selected" in a:
+            self.data[self._select] = a["value"]
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "form":
+            self._inside = False
+        if tag == "select":
+            self._select = ""
+
+
+def _fields(page: httpx.Response) -> dict[str, str]:
+    assert page.status_code == 200
+    parser = _Form()
+    parser.feed(page.text)
+    return parser.data
+
+
+def _open(client: TestClient, slot: str, person: int = 1, day: date | None = None) -> dict[str, str]:
+    day = day or date.today()
+    return _fields(client.get(f"/wpis?dzien={day.isoformat()}&osoba={person}&slot={slot}"))
+
+
+def _rows(data: dict[str, str], *rows: tuple[str, str, str]) -> dict[str, str]:
+    for i, (name, amount, unit) in enumerate(rows):
+        data |= {f"nazwa{i}": name, f"ilosc{i}": amount, f"jm{i}": unit}
+    return data
+
+
+def _submit(client: TestClient, data: dict[str, str], action: str) -> httpx.Response:
+    return client.post("/wpis", data={**data, "akcja": action})
+
+
+def _check_and_save(client: TestClient, data: dict[str, str], **extra: str) -> httpx.Response:
+    checked = _fields(_submit(client, data, "sprawdz"))
+    return _submit(client, checked | extra, "zapisz")
+
+
+EGGS = (("jajko", "3", "szt"), ("masło", "10", "g"))
+
+
+def _expected_eggs() -> tuple[float, float]:
+    seed = load_nutrition_seed()
+    egg, butter = seed.find("jajko"), seed.find("masło")
+    assert egg is not None and butter is not None and egg[1].piece_g is not None
+    grams = 3 * egg[1].piece_g
+    return (
+        egg[1].kcal * grams / 100 + butter[1].kcal / 10,
+        egg[1].protein * grams / 100 + butter[1].protein / 10,
+    )
+
+
+def _own_client(tmp_path: Path) -> tuple[TestClient, Store]:
+    client, store = _client(tmp_path)
+    _demo(store)
+    store.set_own_slots(1, ["breakfast"])
+    return client, store
+
+
+def test_scrambled_eggs_end_to_end(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    today = date.today()
+    page = client.get("/dzis")
+    assert "własny posiłek" in page.text and ">Wpisz</a>" in page.text
+    assert "Brak posiłków" not in page.text
+
+    resp = _check_and_save(client, _rows(_open(client, "breakfast"), *EGGS))
+    assert resp.status_code == 303
+    assert resp.headers["location"].startswith("dzis?")
+    assert _location(resp)["notice"] == ["ok"]
+
+    kcal, protein = _expected_eggs()
+    (row,) = store.meal_log(today, today)
+    assert (row.status, row.recipe_id, row.portions, row.title) == ("substitute", None, None, "jajka, masło")
+    assert row.kcal == pytest.approx(kcal)
+    assert row.protein == pytest.approx(protein)
+    assert {r.source for r in store.ingredient_nutrition().values()} == {"table"}
+    assert {r.status for r in store.ingredient_nutrition().values()} == {"auto"}
+    page = client.get("/dzis")
+    assert f"jajka, masło · {kcal:.0f} kcal" in page.text
+    assert f"{kcal:.0f} / " in page.text and ">Edytuj</a>" in page.text
+    assert f"{kcal:.0f}" in client.get(f"/bilans?tydzien={_week().isoformat()}").text
+
+
+def test_check_writes_nothing(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    page = _submit(client, _rows(_open(client, "breakfast"), *EGGS), "sprawdz")
+    assert "z tabeli" in page.text and "Razem:" in page.text
+    assert _fields(page)["dla0"] == "jajka"
+    assert store.meal_log(date.today(), date.today()) == []
+    assert store.ingredient_nutrition() == {}
+    assert not {"jajka", "masło"} & set(store.ingredient_names().values())
+
+
+def test_first_save_only_previews_automatic_values(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    page = _submit(client, _rows(_open(client, "breakfast"), *EGGS), "zapisz")
+    assert page.status_code == 200 and "Nic nie zapisano" in page.text
+    assert store.meal_log(date.today(), date.today()) == []
+    assert _submit(client, _fields(page), "zapisz").status_code == 303
+
+
+def test_unknown_ingredient_blocks_save_until_values_given(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    data = _rows(_open(client, "breakfast"), ("Xyzzy specjalne", "2", "szt"))
+    page = _submit(client, data, "zapisz")
+    assert "brak danych" in page.text
+    again = _submit(client, _fields(page), "zapisz")
+    assert again.status_code == 200
+    assert store.meal_log(date.today(), date.today()) == []
+
+    filled = _fields(again) | {"kcal0": "200", "b0": "10,5", "t0": "5", "w0": "20"}
+    without_piece = _submit(client, filled, "zapisz")
+    assert without_piece.status_code == 200 and "podaj wagę sztuki" in without_piece.text
+    resp = _submit(client, _fields(without_piece) | {"szt0": "50"}, "zapisz")
+    assert resp.status_code == 303
+    (row,) = store.meal_log(date.today(), date.today())
+    assert (row.kcal, row.protein) == (pytest.approx(200.0), pytest.approx(10.5))
+    (value,) = store.ingredient_nutrition().values()
+    assert (value.name, value.source, value.status, value.confidence, value.piece_g) == (
+        "xyzzy specjalne",
+        "manual",
+        "approved",
+        "high",
+        50.0,
+    )
+
+
+def test_corrected_value_is_saved_as_manual(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    resp = _check_and_save(client, _rows(_open(client, "breakfast"), ("masło", "100", "g")), kcal0="700")
+    assert resp.status_code == 303
+    (value,) = store.ingredient_nutrition().values()
+    assert (value.kcal, value.source, value.status) == (700.0, "manual", "approved")
+    assert store.meal_log(date.today(), date.today())[0].kcal == pytest.approx(700.0)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"ilosc0": "0"},
+        {"ilosc0": "5001"},
+        {"jm0": "ml"},
+        {"nazwa0": "x" * 81},
+        {"kcal0": "901"},
+        {"b0": "abc"},
+        {"ilosc0": "5000"},  # masło 5000 g: ponad limit kcal wpisu
+        {"tez": "1", "mnoznik": "6"},
+        {"tez": "1", "mnoznik": "x"},
+    ],
+)
+def test_validation_error_keeps_input_and_writes_nothing(tmp_path: Path, change: dict[str, str]) -> None:
+    client, store = _own_client(tmp_path)
+    store.set_own_slots(2, ["breakfast"])
+    checked = _fields(_submit(client, _rows(_open(client, "breakfast"), ("masło", "10", "g")), "sprawdz"))
+    page = _submit(client, checked | change, "zapisz")
+    assert page.status_code == 200 and 'role="alert"' in page.text
+    for key, value in change.items():
+        if key in ("ilosc0", "nazwa0"):
+            assert _fields(page)[key] == value
+    assert store.meal_log(date.today(), date.today()) == []
+    assert store.ingredient_nutrition() == {}
+
+
+def test_more_rows_and_row_limit(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    data = _rows(_open(client, "breakfast"), ("masło", "10", "g"))
+    more = _fields(_submit(client, data, "wiecej"))
+    assert more["nazwa0"] == "masło" and "nazwa5" in more
+    too_many = _rows(data, *[("masło", "1", "g")] * 21)
+    page = _submit(client, too_many, "zapisz")
+    assert "Maksymalnie 20" in page.text
+    assert store.meal_log(date.today(), date.today()) == []
+
+
+def test_edit_prefills_and_overwrites_items(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    today = date.today()
+    _check_and_save(client, _rows(_open(client, "breakfast"), *EGGS))
+    form = _open(client, "breakfast")
+    assert (form["nazwa0"], form["ilosc0"], form["jm0"], form["nazwa1"]) == ("jajka", "3", "szt", "masło")
+    resp = _submit(client, form | {"ilosc0": "2", "nazwa1": "", "ilosc1": ""}, "zapisz")
+    assert resp.status_code == 303  # wartości już w bazie: bez ponownego podglądu
+    assert [(i.name, i.amount) for i in store.meal_log_items(today, 1, "breakfast")] == [("jajka", 2.0)]
+    assert len(store.meal_log(today, today)) == 1
+
+
+def test_substitute_for_planned_meal_keeps_recipe_and_portions(tmp_path: Path) -> None:
+    client, store = _client(tmp_path)
+    _demo(store)
+    client.post("/plan/generuj", data={"tydzien": _week().isoformat()})
+    today = date.today()
+    slot = _today_slot(store)
+    draft = client.get(f"/wpis?dzien={today.isoformat()}&osoba=1&slot={slot}")
+    assert draft.status_code == 303 and _location(draft)["notice"] == ["not_approved"]
+    client.post("/plan/zatwierdz", data={"tydzien": _week().isoformat()})
+    page = client.get("/dzis").text
+    assert ">Zamiennik</a>" in page and "Ręcznie kcal" in page
+    assert _check_and_save(client, _rows(_open(client, slot), *EGGS)).status_code == 303
+    (row,) = store.meal_log(today, today)
+    plan = store.plan(_week())
+    assert plan is not None
+    meal = next(m for m in store.plan_meals(plan.id) if m.day == today.weekday() and m.slot == slot)
+    assert row.recipe_id is not None and row.portions == meal.p1_portions
+    assert ">Edytuj</a>" in client.get("/dzis").text
+    # ręczne kcal nadpisuje wpis i kasuje składniki
+    _mark(client, today, slot, "zamiennik", nazwa="Kanapka", kcal="100")
+    assert store.meal_log_items(today, 1, slot) == []
+
+
+def test_also_for_other_person_with_multiplier(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    today = date.today()
+    data = _rows(_open(client, "breakfast"), ("masło", "10", "g"))
+    refused = _check_and_save(client, data, tez="1", mnoznik="1,5")
+    assert refused.status_code == 200 and "Nic nie zapisano" in refused.text
+    assert store.meal_log(today, today) == [] and store.ingredient_nutrition() == {}
+
+    store.set_own_slots(2, ["breakfast"])
+    assert _check_and_save(client, data, tez="1", mnoznik="1,5").status_code == 303
+    first, second = store.meal_log(today, today)
+    assert (first.kcal, second.kcal) == (pytest.approx(74.0), pytest.approx(111.0))
+    assert store.meal_log_items(today, 2, "breakfast")[0].amount == 15.0
+
+
+def test_two_snacks_sum_edit_and_delete(tmp_path: Path) -> None:
+    client, store = _client(tmp_path)
+    _demo(store)  # bez planu
+    today = date.today()
+    assert "Dodaj przekąskę" in client.get("/dzis").text
+    for amount in ("10", "20"):
+        resp = _check_and_save(client, _rows(_open(client, "przekaska"), ("masło", amount, "g")))
+        assert _location(resp)["notice"] == ["ok"]
+    first, second = store.snacks(today, today)
+    page = client.get("/dzis").text
+    assert "222 / " in page and f"&amp;id={first.id}" in page
+    assert "222" in client.get(f"/bilans?tydzien={_week().isoformat()}").text
+    assert "Brak posiłków" not in page
+
+    url = f"/wpis?dzien={today.isoformat()}&osoba=1&slot=przekaska&id={first.id}"
+    form = _fields(client.get(url))
+    assert (form["id"], form["ilosc0"]) == (str(first.id), "10")
+    _submit(client, form | {"ilosc0": "30", "tez": "1"}, "zapisz")
+    mine = [s for s in store.snacks(today, today) if s.person_id == 1]
+    assert [(s.id, round(s.kcal)) for s in mine] == [(first.id, 222), (second.id, 148)]
+    assert [s.person_id for s in store.snacks(today, today)] == [1, 1, 2]  # druga osoba: nowa przekąska
+
+    wrong = {"dzien": today.isoformat(), "osoba": "2", "id": str(first.id)}
+    assert _location(client.post("/dzis/usun-przekaske", data=wrong))["notice"] == ["bad"]
+    resp = client.post("/dzis/usun-przekaske", data=wrong | {"osoba": "1"})
+    assert resp.headers["location"].startswith("../dzis?")
+    assert [s.id for s in store.snacks(today, today) if s.person_id == 1] == [second.id]
+    foreign = client.get(url.replace("osoba=1", "osoba=2"))
+    assert _location(foreign)["notice"] == ["bad"]
+
+
+def test_edit_window_for_entries_and_snacks(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    old = date.today() - timedelta(days=8)
+    store.save_entries([], [(SnackEntry(None, old, 1, "masło", 74.0, None, None, None), [])])
+    (snack,) = store.snacks(old, old)
+    page = client.get(f"/dzis?dzien={old.isoformat()}").text
+    assert "masło" in page and "Dodaj przekąskę" not in page and "wpis?" not in page
+    for slot in ("breakfast", "przekaska"):
+        resp = client.get(f"/wpis?dzien={old.isoformat()}&osoba=1&slot={slot}")
+        assert _location(resp)["notice"] == ["out_of_window"]
+        data = {"dzien": old.isoformat(), "osoba": "1", "slot": slot, "nazwa0": "masło", "ilosc0": "10"}
+        assert _location(_submit(client, data | {"jm0": "g"}, "zapisz"))["notice"] == ["out_of_window"]
+    data = {"dzien": old.isoformat(), "osoba": "1", "id": str(snack.id)}
+    assert _location(client.post("/dzis/usun-przekaske", data=data))["notice"] == ["out_of_window"]
+    assert store.snacks(old, old) == [snack] and store.meal_log(old, old) == []
+
+
+def test_bad_entry_params(tmp_path: Path) -> None:
+    client, _ = _own_client(tmp_path)
+    today = date.today().isoformat()
+    for query in (
+        "dzien=zla&osoba=1&slot=breakfast",
+        f"dzien={today}&osoba=3&slot=breakfast",
+        f"dzien={today}&osoba=1&slot=brunch",
+        f"dzien={today}&osoba=1&slot=przekaska&id=x",
+    ):
+        assert _location(client.get(f"/wpis?{query}"))["notice"] == ["bad"]
+
+
+def test_shopping_list_unchanged_by_own_entries(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    _approve(client)
+    settings = Settings(data_dir=tmp_path, log_level="info", dev=True)
+    before = shopping.shopping_list(store, settings, _week(), date.today())
+    assert _check_and_save(client, _rows(_open(client, "breakfast"), *EGGS)).status_code == 303
+    assert _check_and_save(client, _rows(_open(client, "przekaska"), *EGGS)).status_code == 303
+    assert shopping.shopping_list(store, settings, _week(), date.today()) == before
+
+
+def _exact_row(store: Store) -> None:
+    store.save_ingredient_nutrition(
+        store.upsert_ingredient("xyzzy", None),
+        kcal=143.4567,
+        protein=12.3456,
+        carbs=0.7049,
+        fat=None,
+        piece_g=None,
+        source="table",
+        confidence="high",
+        status="auto",
+    )
+
+
+def test_adding_piece_weight_keeps_exact_db_values(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    _exact_row(store)
+    data = _rows(_open(client, "breakfast"), ("xyzzy", "2", "szt"))
+    checked = _fields(_submit(client, data, "sprawdz"))
+    assert (checked["kcal0"], checked["szt0"]) == ("143,46", "")
+    assert _submit(client, checked | {"szt0": "50"}, "zapisz").status_code == 303
+    (value,) = store.ingredient_nutrition().values()
+    assert (value.kcal, value.protein, value.carbs, value.fat) == (143.4567, 12.3456, 0.7049, None)
+    assert (value.piece_g, value.source, value.status) == (50.0, "manual", "approved")
+    assert store.meal_log(date.today(), date.today())[0].kcal == pytest.approx(143.4567)
+
+
+def test_only_the_edited_field_changes(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    _exact_row(store)
+    data = _rows(_open(client, "breakfast"), ("xyzzy", "100", "g"))
+    checked = _fields(_submit(client, data, "sprawdz"))
+    again = _fields(_submit(client, checked | {"b0": "13,125"}, "sprawdz"))
+    assert (again["b0"], again["kcal0"]) == ("13,125", "143,46")
+    assert _submit(client, again, "zapisz").status_code == 303
+    (value,) = store.ingredient_nutrition().values()
+    assert (value.kcal, value.protein, value.carbs, value.fat) == (143.4567, 13.125, 0.7049, None)
+
+
+def test_conflicting_corrections_of_one_ingredient_are_rejected(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    _exact_row(store)
+    data = _rows(_open(client, "breakfast"), ("xyzzy", "100", "g"), ("xyzzy", "50", "g"))
+    checked = _fields(_submit(client, data, "sprawdz"))
+    page = _submit(client, checked | {"kcal0": "150", "kcal1": "160"}, "zapisz")
+    assert page.status_code == 200 and "różne poprawione wartości" in page.text
+    assert (_fields(page)["kcal0"], _fields(page)["kcal1"]) == ("150", "160")
+    assert store.meal_log(date.today(), date.today()) == []
+    (value,) = store.ingredient_nutrition().values()
+    assert (value.kcal, value.source) == (143.4567, "table")

@@ -150,6 +150,23 @@ def test_run_once_no_plan_for_draft_or_missing_week(tmp_path: Path) -> None:
     assert push.run_once(settings, store, date(2026, 12, 7), sender=sender) == "no_plan"
 
 
+def test_yesterday_unanswered_includes_own_slot(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    store = Store(settings.db_path)
+    _demo(store)
+    store.set_own_slots(1, ["breakfast"])
+    svc.generate(store, settings, WEEK, seed=1)
+    svc.approve(store, WEEK)
+    messages: list[str] = []
+
+    def sender(service: str, title: str, message: str, path: str) -> bool:
+        messages.append(message)
+        return True
+
+    assert push.run_once(settings, store, TODAY, sender=sender) == "sent"
+    assert "Wczoraj bez odpowiedzi: Ala 3, Olek 3" in messages[0]
+
+
 class _Response:
     status = 200
 

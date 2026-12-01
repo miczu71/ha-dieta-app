@@ -1,0 +1,460 @@
+"""Własne posiłki i przekąski: składniki, wartości na 100 g, walidacja i zapis wpisu (bez HTTP).
+
+Nazwa → istniejący składnik słownika, potem kanoniczna nazwa z tabeli, inaczej nowy składnik.
+Wartości: wiersz w bazie albo pola formularza; automat (tabela → Open Food Facts → LLM) tylko do podglądu.
+Do bazy nic nie trafia przed ``save``.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import astuple, dataclass, replace
+from datetime import date
+from typing import Literal
+
+from dieta import realization as rz
+from dieta.dictionary import llm_ask_from, normalize_name
+from dieta.estimate import NutritionSeed
+from dieta.nutrition_lookup import (
+    NUTRITION_PROMPT,
+    NutritionValue,
+    OffClient,
+    fill_ingredient_nutrition,
+    make_off_fetch,
+)
+from dieta.settings import Settings
+from dieta.store import (
+    PERSON_IDS,
+    EntryItem,
+    MealLogEntry,
+    NutritionSource,
+    NutritionWrite,
+    SnackEntry,
+    Store,
+)
+
+SNACK = rz.SNACK_SLOT
+UNITS = ("g", "szt")
+MAX_LINES = 20
+MAX_NAME_CHARS = 80
+MAX_AMOUNT = 5000.0
+MAX_PIECE_G = 2000.0
+MAX_MULTIPLIER = 5.0
+# Zakresy wartości na 100 g: kcal 0..900, białko/tłuszcz/węgle 0..100.
+MAX_KCAL_PER_100 = 900.0
+MAX_MACRO_PER_100 = 100.0
+# Źródła, które formularz może przysłać dla niezmienionej wartości z automatu.
+AUTO_SOURCES: tuple[NutritionSource, ...] = ("table", "off", "llm")
+
+# Atrapa lub prawdziwa kaskada: dla (klucz, nazwa) zwraca znalezione wartości, niczego nie zapisuje.
+Filler = Callable[[Sequence[tuple[int, str]], NutritionSeed], Mapping[int, NutritionValue]]
+# Skąd są wartości podglądu: baza, formularz, automat (jeszcze niepokazane użytkownikowi), brak.
+Origin = Literal["db", "form", "lookup", "none"]
+
+
+@dataclass(frozen=True)
+class Values:
+    """Wartości na 100 g i waga sztuki; None = nie podano."""
+
+    kcal: float | None = None
+    protein: float | None = None
+    carbs: float | None = None
+    fat: float | None = None
+    piece_g: float | None = None
+
+
+@dataclass(frozen=True)
+class Submitted:
+    """Wartości przysłane w formularzu razem z tym, co wcześniej pokazaliśmy."""
+
+    name: str  # składnik, dla którego pokazano wartości
+    values: Values
+    original: Values
+    source: str = ""
+    confidence: str = ""
+
+
+@dataclass(frozen=True)
+class LineInput:
+    name: str
+    amount: float
+    unit: str
+    submitted: Submitted | None = None
+
+
+@dataclass(frozen=True)
+class Preview:
+    """Rozpoznany składnik z wartościami na 100 g."""
+
+    name: str  # kanoniczna nazwa
+    amount: float
+    unit: str
+    values: Values = Values()
+    original: Values = Values()  # to, co pokazaliśmy przed poprawkami użytkownika
+    origin: Origin = "none"
+    source: NutritionSource | None = None
+    confidence: Literal["high", "low"] | None = None
+    in_db: bool = False  # składnik ma już wiersz z kcal
+
+    @property
+    def changed(self) -> bool:
+        return self.origin == "form" and self.values != self.original
+
+
+@dataclass(frozen=True)
+class Totals:
+    kcal: float = 0.0
+    protein: float = 0.0
+    carbs: float = 0.0
+    fat: float = 0.0
+
+
+@dataclass(frozen=True)
+class SaveResult:
+    notice: str  # NOTICE_* z ``realization``
+    person_id: int  # osoba, której dotyczy odmowa
+    error: str | None = None  # błąd walidacji (komunikat dla formularza)
+
+
+def default_filler(settings: Settings) -> Filler:
+    """Prawdziwa kaskada (sieć, LLM z opcji) zbierająca wyniki w pamięci."""
+
+    def fill(items: Sequence[tuple[int, str]], seed: NutritionSeed) -> Mapping[int, NutritionValue]:
+        found: dict[int, NutritionValue] = {}
+        fill_ingredient_nutrition(
+            items,
+            seed,
+            OffClient(make_off_fetch()),
+            llm_ask_from(settings, NUTRITION_PROMPT),
+            found.__setitem__,
+        )
+        return found
+
+    return fill
+
+
+def parse_number(raw: str) -> float | None:
+    """Liczba z przecinkiem albo kropką; None dla śmieci i wartości nieskończonych."""
+    try:
+        value = float(raw.strip().replace(",", "."))
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def check_line(name: str, amount: float | None, unit: str) -> str | None:
+    """Komunikat błędu dla wiersza składnika albo None."""
+    if not name.strip():
+        return "Podaj nazwę składnika."
+    if len(name.strip()) > MAX_NAME_CHARS:
+        return f"Nazwa składnika jest za długa (maks. {MAX_NAME_CHARS} znaków)."
+    if amount is None or not math.isfinite(amount) or not 0 < amount <= MAX_AMOUNT:
+        return f"Ilość musi być liczbą większą od zera (maks. {MAX_AMOUNT:g})."
+    if unit not in UNITS:
+        return "Jednostka: g albo szt."
+    return None
+
+
+def check_values(
+    kcal: float | None,
+    protein: float | None,
+    carbs: float | None,
+    fat: float | None,
+    piece_g: float | None,
+) -> str | None:
+    """Komunikat błędu dla wartości na 100 g (waga sztuki opcjonalna)."""
+    if kcal is None or not 0 <= kcal <= MAX_KCAL_PER_100:
+        return "Kcal na 100 g: liczba od 0 do 900."
+    for label, value in (("Białko", protein), ("Tłuszcz", fat), ("Węglowodany", carbs)):
+        if value is None or not 0 <= value <= MAX_MACRO_PER_100:
+            return f"{label} na 100 g: liczba od 0 do 100."
+    if piece_g is not None and not 0 < piece_g <= MAX_PIECE_G:
+        return f"Waga sztuki: liczba większa od 0 do {MAX_PIECE_G:g} g."
+    return None
+
+
+def check_count(lines: int) -> str | None:
+    if lines == 0:
+        return "Dodaj co najmniej jeden składnik."
+    if lines > MAX_LINES:
+        return f"Maksymalnie {MAX_LINES} składników w jednym wpisie."
+    return None
+
+
+def check_previews(previews: Sequence[Preview]) -> str | None:
+    """Zakresy wartości z formularza (wartości z bazy i z automatu nie są tu oceniane) i ich spójność."""
+    fixed: dict[str, Values] = {}
+    for p in previews:
+        if p.changed and fixed.setdefault(p.name, p.values) != p.values:
+            return f"{p.name}: dwa wiersze mają różne poprawione wartości, wpisz w obu te same."
+    for p in previews:
+        if p.origin != "form":
+            continue
+        v = p.values
+        error = check_values(v.kcal, v.protein, v.carbs, v.fat, v.piece_g)
+        if error is None and not p.changed and not p.in_db and p.source not in AUTO_SOURCES:
+            error = "Nieznane źródło wartości, sprawdź je ponownie."
+        if error is not None:
+            return f"{p.name}: {error}"
+    return None
+
+
+def grams(amount: float, unit: str, piece_g: float | None) -> float | None:
+    if unit == "g":
+        return amount
+    return amount * piece_g if piece_g is not None else None
+
+
+def line_totals(p: Preview) -> Totals | None:
+    """Kcal i makro wiersza; None, gdy brak wartości albo wagi sztuki."""
+    v = p.values
+    g = grams(p.amount, p.unit, v.piece_g)
+    if g is None or v.kcal is None or v.protein is None or v.carbs is None or v.fat is None:
+        return None
+    k = g / 100
+    return Totals(v.kcal * k, v.protein * k, v.carbs * k, v.fat * k)
+
+
+def sum_totals(previews: Sequence[Preview]) -> Totals:
+    done = [t for t in map(line_totals, previews) if t is not None]
+    return Totals(
+        sum(t.kcal for t in done),
+        sum(t.protein for t in done),
+        sum(t.carbs for t in done),
+        sum(t.fat for t in done),
+    )
+
+
+def check_entry_kcal(totals: Totals) -> str | None:
+    if totals.kcal > rz.MAX_KCAL:
+        return f"Wpis ma ponad {rz.MAX_KCAL:g} kcal — podziel go na mniejsze."
+    return None
+
+
+def ready_to_save(previews: Sequence[Preview]) -> bool:
+    """Każdy składnik ma wartości z bazy albo z formularza (i wagę sztuki, gdy jest w szt)."""
+    return bool(previews) and all(p.origin in ("db", "form") and line_totals(p) is not None for p in previews)
+
+
+def _piece(seed: NutritionSeed, name: str, known: float | None) -> float | None:
+    """Waga sztuki: znana, a gdy jej brak — z tabeli."""
+    if known is not None:
+        return known
+    hit = seed.find(name)
+    return hit[1].piece_g if hit else None
+
+
+def _merge(sub: Submitted, base: Values) -> Values:
+    """Pole zmienione względem pokazanego bierze wpis użytkownika, reszta dokładną wartość bazową."""
+    shown, original, exact = astuple(sub.values), astuple(sub.original), astuple(base)
+    return Values(*(v if v != o else e for v, o, e in zip(shown, original, exact, strict=True)))
+
+
+def resolve(store: Store, seed: NutritionSeed, lines: Sequence[LineInput], fill: Filler) -> list[Preview]:
+    """Nazwa → składnik i wartości (formularz, baza, automat). Nic nie zapisuje."""
+    rows = store.ingredient_nutrition()
+    by_name: dict[str, tuple[str, int]] = {}
+    for ing_id, name in store.ingredient_names().items():
+        norm = normalize_name(name)
+        if norm not in by_name or ing_id in rows:  # przy duplikatach wygrywa ten z wartościami
+            by_name[norm] = (name, ing_id)
+
+    previews: list[Preview] = []
+    wanted: dict[str, int] = {}  # nazwa → klucz dla ``fill``
+    for line in lines:
+        found = by_name.get(normalize_name(line.name))
+        if found is None:
+            hit = seed.find(line.name)
+            canonical = normalize_name(hit[0] if hit else line.name)
+            found = by_name.get(canonical)
+        if found is not None:
+            canonical = found[0]
+        row = None if found is None else rows.get(found[1])
+        if row is not None and row.kcal is None:
+            row = None
+        sub = line.submitted
+        if sub is not None and (
+            normalize_name(sub.name) != normalize_name(canonical) or sub.values == Values()
+        ):
+            sub = None  # nazwa zmieniona po podglądzie albo puste pola
+        base = Preview(canonical, line.amount, line.unit, in_db=row is not None)
+
+        if row is not None:
+            piece = _piece(seed, canonical, row.piece_g)
+            exact = Values(row.kcal, row.protein or 0.0, row.carbs or 0.0, row.fat or 0.0, piece)
+            values = exact if sub is None else _merge(sub, exact)
+            previews.append(
+                replace(
+                    base,
+                    values=values,
+                    original=exact,
+                    origin="db" if values == exact else "form",
+                    source=row.source,
+                    confidence=row.confidence,
+                )
+            )
+        elif sub is not None:
+            previews.append(
+                replace(
+                    base,
+                    values=sub.values,
+                    original=sub.original,
+                    origin="form",
+                    source=next((s for s in AUTO_SOURCES if s == sub.source), None),
+                    confidence="high" if sub.confidence == "high" else "low",
+                )
+            )
+        else:
+            wanted.setdefault(canonical, -(len(wanted) + 1))
+            previews.append(base)
+
+    filled = fill([(key, name) for name, key in wanted.items()], seed) if wanted else {}
+    for i, p in enumerate(previews):
+        value = filled.get(wanted[p.name]) if p.origin == "none" else None
+        if value is not None:
+            piece = _piece(seed, p.name, value.piece_g)
+            values = Values(value.kcal, value.protein, value.carbs, value.fat, piece)
+            previews[i] = replace(
+                p,
+                values=values,
+                original=values,
+                origin="lookup",
+                source=value.source,
+                confidence=value.confidence,
+            )
+
+    return _share_corrections(previews)
+
+
+def _share_corrections(previews: list[Preview]) -> list[Preview]:
+    """Ten sam składnik w kilku wierszach: poprawki pól obowiązują we wszystkich.
+
+    Gdy jedno pole poprawiono na dwie różne wartości, wiersze zostają bez zmian i odrzuca je
+    ``check_previews``.
+    """
+    fixed: dict[str, list[Preview]] = {}
+    for p in previews:
+        if p.changed:
+            fixed.setdefault(p.name, []).append(p)
+    shared: dict[str, tuple[Values, Values]] = {}
+    for name, rows in fixed.items():
+        merged: list[float | None] = list(astuple(rows[0].values))
+        conflict = False
+        for i in range(len(merged)):
+            edits = {astuple(r.values)[i] for r in rows if astuple(r.values)[i] != astuple(r.original)[i]}
+            conflict = conflict or len(edits) > 1
+            if edits:
+                merged[i] = next(iter(edits))
+        if not conflict:
+            shared[name] = (Values(*merged), rows[0].original)
+    return [
+        replace(p, values=shared[p.name][0], original=shared[p.name][1], origin="form")
+        if p.name in shared
+        else p
+        for p in previews
+    ]
+
+
+def _nutrition_writes(store: Store, previews: Sequence[Preview]) -> list[NutritionWrite]:
+    """Poprawione przez użytkownika → ``manual``; niezmienione z automatu (bez wiersza) → ``auto``.
+
+    W istniejącym wierszu pola, których użytkownik nie ruszył, zostają dokładnie jak były (także puste).
+    """
+    rows = {r.name: r for r in store.ingredient_nutrition().values()}
+    writes: dict[str, NutritionWrite] = {}
+    for p in previews:
+        if p.origin != "form" or (p.in_db and not p.changed):
+            continue
+        v, o, row = p.values, p.original, rows.get(p.name)
+        assert v.kcal is not None and v.protein is not None and v.carbs is not None and v.fat is not None
+        protein: float | None = v.protein
+        carbs: float | None = v.carbs
+        fat: float | None = v.fat
+        piece = v.piece_g
+        if row is not None:
+            if p.in_db:
+                protein = row.protein if v.protein == o.protein else v.protein
+                carbs = row.carbs if v.carbs == o.carbs else v.carbs
+                fat = row.fat if v.fat == o.fat else v.fat
+            if piece is None or (p.in_db and piece == o.piece_g):
+                piece = row.piece_g  # także waga z tabeli, pokazana tylko do podglądu, nie trafia do bazy
+        if p.changed:
+            writes[p.name] = NutritionWrite(
+                p.name, v.kcal, protein, carbs, fat, piece, "manual", "high", "approved"
+            )
+        else:
+            assert p.source is not None  # ``check_previews``
+            writes[p.name] = NutritionWrite(
+                p.name, v.kcal, protein, carbs, fat, piece, p.source, p.confidence or "low", "auto"
+            )
+    return list(writes.values())
+
+
+def save(
+    store: Store,
+    settings: Settings,
+    day: date,
+    person_id: int,
+    slot: str,
+    previews: Sequence[Preview],
+    today: date,
+    *,
+    snack_id: int | None = None,
+    also_multiplier: float | None = None,
+) -> SaveResult:
+    """Zapisuje wpis (opcjonalnie też drugiej osobie, ilości × mnożnik) w jednej transakcji.
+
+    Najpierw wszystkie warunki dla wszystkich osób, dopiero potem jeden zapis.
+    """
+    error = check_count(len(previews)) or check_previews(previews)
+    if error is None and not ready_to_save(previews):
+        error = "Sprawdź i uzupełnij wartości składników."
+    if error is None and also_multiplier is not None and not 0 < also_multiplier <= MAX_MULTIPLIER:
+        error = f"Mnożnik: liczba większa od 0 do {MAX_MULTIPLIER:g}."
+    if error is not None:
+        return SaveResult(rz.NOTICE_BAD, person_id, error)
+
+    people: list[tuple[int, float, int | None]] = [(person_id, 1.0, snack_id)]
+    if also_multiplier is not None:
+        people += [(pid, also_multiplier, None) for pid in PERSON_IDS if pid != person_id]
+
+    title = ", ".join(p.name for p in previews)[:MAX_NAME_CHARS]
+    meals: list[tuple[MealLogEntry, list[EntryItem]]] = []
+    snacks: list[tuple[SnackEntry, list[EntryItem]]] = []
+    for pid, factor, own_id in people:
+        notice, target = rz.entry_target(store, settings, day, pid, slot, today, snack_id=own_id)
+        if target is None:
+            return SaveResult(notice, pid)
+        scaled = [replace(p, amount=p.amount * factor) for p in previews]
+        totals = sum_totals(scaled)
+        error = check_entry_kcal(totals)
+        if any(p.amount > MAX_AMOUNT for p in scaled):
+            error = f"Ilość po przemnożeniu przekracza {MAX_AMOUNT:g}."
+        if error is not None:
+            return SaveResult(rz.NOTICE_BAD, pid, error)
+        items: list[EntryItem] = []
+        for p in scaled:
+            weight = grams(p.amount, p.unit, p.values.piece_g)
+            assert weight is not None  # ``ready_to_save``
+            items.append(EntryItem(p.name, p.amount, p.unit, weight))
+        if slot == SNACK:
+            snack = SnackEntry(own_id, day, pid, title, totals.kcal, totals.protein, totals.fat, totals.carbs)
+            snacks.append((snack, items))
+        else:
+            entry = MealLogEntry(
+                day,
+                pid,
+                slot,
+                "substitute",
+                target.recipe_id,
+                title,
+                target.portions,
+                totals.kcal,
+                totals.protein,
+                totals.fat,
+                totals.carbs,
+            )
+            meals.append((entry, items))
+    store.save_entries(meals, snacks, _nutrition_writes(store, previews))
+    return SaveResult(rz.NOTICE_OK, person_id)

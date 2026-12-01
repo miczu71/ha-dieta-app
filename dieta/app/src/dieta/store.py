@@ -609,6 +609,45 @@ class MealLogEntry:
     carbs: float | None
 
 
+@dataclass(frozen=True)
+class EntryItem:
+    """Składnik własnego wpisu albo przekąski (``name`` = nazwa składnika w słowniku)."""
+
+    name: str
+    amount: float
+    unit: str  # g | szt
+    grams: float
+
+
+@dataclass(frozen=True)
+class SnackEntry:
+    """Przekąska poza slotami; ``id=None`` = nowa."""
+
+    id: int | None
+    day: date
+    person_id: int
+    title: str
+    kcal: float
+    protein: float | None
+    fat: float | None
+    carbs: float | None
+
+
+@dataclass(frozen=True)
+class NutritionWrite:
+    """Wartości na 100 g do zapisania razem z wpisem."""
+
+    name: str
+    kcal: float
+    protein: float | None
+    carbs: float | None
+    fat: float | None
+    piece_g: float | None
+    source: NutritionSource
+    confidence: Literal["high", "low"]
+    status: EstStatus
+
+
 def _check_person(person_id: int) -> None:
     if person_id not in PERSON_IDS:
         raise ValueError(f"person_id must be one of {PERSON_IDS}, got {person_id}")
@@ -986,14 +1025,24 @@ class Store:
     def upsert_ingredient(self, name: str, durability: Durability | None) -> int:
         """Dodaje składnik; ``durability=None`` zostawia istniejącą trwałość."""
         with closing(self._connect()) as conn, conn:
-            conn.execute(
-                "INSERT INTO ingredient (name, durability) VALUES (?, ?) "
-                "ON CONFLICT(name) DO UPDATE SET "
-                "durability = COALESCE(excluded.durability, ingredient.durability)",
-                (name, durability),
-            )
-            row = conn.execute("SELECT id FROM ingredient WHERE name = ?", (name,)).fetchone()
+            return self._upsert_ingredient(conn, name, durability)
+
+    @staticmethod
+    def _upsert_ingredient(conn: sqlite3.Connection, name: str, durability: Durability | None) -> int:
+        conn.execute(
+            "INSERT INTO ingredient (name, durability) VALUES (?, ?) "
+            "ON CONFLICT(name) DO UPDATE SET "
+            "durability = COALESCE(excluded.durability, ingredient.durability)",
+            (name, durability),
+        )
+        row = conn.execute("SELECT id FROM ingredient WHERE name = ?", (name,)).fetchone()
         return int(row[0])
+
+    def ingredient_names(self) -> dict[int, str]:
+        """Wszystkie składniki słownika po id."""
+        with closing(self._connect()) as conn:
+            rows = conn.execute("SELECT id, name FROM ingredient ORDER BY name").fetchall()
+        return {int(r[0]): str(r[1]) for r in rows}
 
     def set_mapping(
         self,
@@ -1494,15 +1543,22 @@ class Store:
         """Upsert wartości składnika; wpis ``approved`` nie jest nadpisywany przez automat."""
         stamp = updated_at or datetime.now().isoformat(timespec="seconds")
         with closing(self._connect()) as conn, conn:
-            conn.execute(
-                "INSERT INTO ingredient_nutrition (ingredient_id, kcal, protein, carbs, fat, piece_g, "
-                "source, confidence, status, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) "
-                "ON CONFLICT(ingredient_id) DO UPDATE SET kcal=excluded.kcal, protein=excluded.protein, "
-                "carbs=excluded.carbs, fat=excluded.fat, piece_g=excluded.piece_g, source=excluded.source, "
-                "confidence=excluded.confidence, status=excluded.status, updated_at=excluded.updated_at "
-                "WHERE ingredient_nutrition.status IS NOT 'approved' OR excluded.source = 'manual'",
+            self._upsert_nutrition(
+                conn,
                 (ingredient_id, kcal, protein, carbs, fat, piece_g, source, confidence, status, stamp),
             )
+
+    @staticmethod
+    def _upsert_nutrition(conn: sqlite3.Connection, values: tuple[object, ...]) -> None:
+        conn.execute(
+            "INSERT INTO ingredient_nutrition (ingredient_id, kcal, protein, carbs, fat, piece_g, "
+            "source, confidence, status, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(ingredient_id) DO UPDATE SET kcal=excluded.kcal, protein=excluded.protein, "
+            "carbs=excluded.carbs, fat=excluded.fat, piece_g=excluded.piece_g, source=excluded.source, "
+            "confidence=excluded.confidence, status=excluded.status, updated_at=excluded.updated_at "
+            "WHERE ingredient_nutrition.status IS NOT 'approved' OR excluded.source = 'manual'",
+            values,
+        )
 
     def _nutrition_rows(self, where: str = "") -> list[IngredientNutrition]:
         with closing(self._connect()) as conn:
@@ -1833,25 +1889,28 @@ class Store:
         """Zapis odhaczenia; ten sam (dzień, osoba, slot) nadpisuje poprzedni stan (i kasuje składniki)."""
         _check_person(entry.person_id)
         with closing(self._connect()) as conn, conn:
-            self._delete_meal_log_items(conn, entry.day, entry.person_id, entry.slot)
-            conn.execute(
-                "INSERT OR REPLACE INTO meal_log (day, person_id, slot, status, recipe_id, title, portions, "
-                "kcal, protein, fat, carbs, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                (
-                    entry.day.isoformat(),
-                    entry.person_id,
-                    entry.slot,
-                    entry.status,
-                    entry.recipe_id,
-                    entry.title,
-                    entry.portions,
-                    entry.kcal,
-                    entry.protein,
-                    entry.fat,
-                    entry.carbs,
-                    datetime.now().isoformat(timespec="seconds"),
-                ),
-            )
+            self._write_meal_log(conn, entry)
+
+    def _write_meal_log(self, conn: sqlite3.Connection, entry: MealLogEntry) -> None:
+        self._delete_meal_log_items(conn, entry.day, entry.person_id, entry.slot)
+        conn.execute(
+            "INSERT OR REPLACE INTO meal_log (day, person_id, slot, status, recipe_id, title, portions, "
+            "kcal, protein, fat, carbs, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                entry.day.isoformat(),
+                entry.person_id,
+                entry.slot,
+                entry.status,
+                entry.recipe_id,
+                entry.title,
+                entry.portions,
+                entry.kcal,
+                entry.protein,
+                entry.fat,
+                entry.carbs,
+                datetime.now().isoformat(timespec="seconds"),
+            ),
+        )
 
     @staticmethod
     def _delete_meal_log_items(conn: sqlite3.Connection, day: date, person_id: int, slot: str) -> None:
@@ -1878,6 +1937,133 @@ class Store:
                 (day_from.isoformat(), day_to.isoformat()),
             ).fetchall()
         return [MealLogEntry(date.fromisoformat(r[0]), *r[1:]) for r in rows]
+
+    # --- własne wpisy i przekąski (migracja v13) ---
+
+    def save_entries(
+        self,
+        meals: Sequence[tuple[MealLogEntry, Sequence[EntryItem]]],
+        snacks: Sequence[tuple[SnackEntry, Sequence[EntryItem]]],
+        nutrition: Sequence[NutritionWrite] = (),
+    ) -> None:
+        """Wartości składników, wpisy dziennika i przekąski w jednej transakcji.
+
+        Przekąska z ``id`` jest nadpisywana tylko, gdy należy do tego dnia i osoby (inaczej
+        ``LookupError`` i nic się nie zapisuje).
+        """
+        now = datetime.now().isoformat(timespec="seconds")
+        with closing(self._connect_fk()) as conn, conn:
+            conn.execute("BEGIN")
+            ids: dict[str, int] = {}
+
+            def ingredient_id(name: str) -> int:
+                if name not in ids:
+                    ids[name] = self._upsert_ingredient(conn, name, None)
+                return ids[name]
+
+            for n in nutrition:
+                self._upsert_nutrition(
+                    conn,
+                    (
+                        ingredient_id(n.name),
+                        n.kcal,
+                        n.protein,
+                        n.carbs,
+                        n.fat,
+                        n.piece_g,
+                        n.source,
+                        n.confidence,
+                        n.status,
+                        now,
+                    ),
+                )
+            for entry, items in meals:
+                _check_person(entry.person_id)
+                self._write_meal_log(conn, entry)  # kasuje stare składniki, więc nowe dopiero po nim
+                conn.executemany(
+                    "INSERT INTO meal_log_item "
+                    "(day, person_id, slot, pos, ingredient_id, amount, unit, grams) "
+                    "VALUES (?,?,?,?,?,?,?,?)",
+                    [
+                        (entry.day.isoformat(), entry.person_id, entry.slot, pos)
+                        + (ingredient_id(i.name), i.amount, i.unit, i.grams)
+                        for pos, i in enumerate(items)
+                    ],
+                )
+            for snack, items in snacks:
+                _check_person(snack.person_id)
+                values = (snack.title, snack.kcal, snack.protein, snack.fat, snack.carbs, now)
+                snack_id = snack.id
+                if snack_id is None:
+                    cur = conn.execute(
+                        "INSERT INTO snack (title, kcal, protein, fat, carbs, updated_at, day, person_id) "
+                        "VALUES (?,?,?,?,?,?,?,?)",
+                        (*values, snack.day.isoformat(), snack.person_id),
+                    )
+                    snack_id = cur.lastrowid
+                else:
+                    cur = conn.execute(
+                        "UPDATE snack SET title=?, kcal=?, protein=?, fat=?, carbs=?, updated_at=? "
+                        "WHERE id=? AND day=? AND person_id=?",
+                        (*values, snack_id, snack.day.isoformat(), snack.person_id),
+                    )
+                    if cur.rowcount != 1:
+                        raise LookupError(f"snack {snack_id} not found for this day and person")
+                    conn.execute("DELETE FROM snack_item WHERE snack_id = ?", (snack_id,))
+                conn.executemany(
+                    "INSERT INTO snack_item (snack_id, pos, ingredient_id, amount, unit, grams) "
+                    "VALUES (?,?,?,?,?,?)",
+                    [
+                        (snack_id, pos, ingredient_id(i.name), i.amount, i.unit, i.grams)
+                        for pos, i in enumerate(items)
+                    ],
+                )
+
+    def _entry_items(self, table: str, where: str, params: tuple[object, ...]) -> list[EntryItem]:
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                f"SELECT i.name, t.amount, t.unit, t.grams FROM {table} t "
+                f"JOIN ingredient i ON i.id = t.ingredient_id WHERE {where} ORDER BY t.pos",
+                params,
+            ).fetchall()
+        return [EntryItem(*r) for r in rows]
+
+    def meal_log_items(self, day: date, person_id: int, slot: str) -> list[EntryItem]:
+        return self._entry_items(
+            "meal_log_item",
+            "t.day = ? AND t.person_id = ? AND t.slot = ?",
+            (day.isoformat(), person_id, slot),
+        )
+
+    def meal_log_item_keys(self, day: date) -> set[tuple[int, str]]:
+        """(osoba, slot) wpisów dnia, które mają zapisane składniki."""
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT person_id, slot FROM meal_log_item WHERE day = ?", (day.isoformat(),)
+            ).fetchall()
+        return {(int(r[0]), str(r[1])) for r in rows}
+
+    def snack_items(self, snack_id: int) -> list[EntryItem]:
+        return self._entry_items("snack_item", "t.snack_id = ?", (snack_id,))
+
+    def snacks(self, day_from: date, day_to: date) -> list[SnackEntry]:
+        """Przekąski z zakresu dni (włącznie), w kolejności dodania w obrębie dnia i osoby."""
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT id, day, person_id, title, kcal, protein, fat, carbs FROM snack "
+                "WHERE day >= ? AND day <= ? ORDER BY day, person_id, id",
+                (day_from.isoformat(), day_to.isoformat()),
+            ).fetchall()
+        return [SnackEntry(r[0], date.fromisoformat(r[1]), *r[2:]) for r in rows]
+
+    def delete_snack(self, snack_id: int, day: date, person_id: int) -> bool:
+        """Usuwa przekąskę (ze składnikami), tylko gdy należy do tego dnia i osoby."""
+        with closing(self._connect_fk()) as conn, conn:
+            cur = conn.execute(
+                "DELETE FROM snack WHERE id = ? AND day = ? AND person_id = ?",
+                (snack_id, day.isoformat(), person_id),
+            )
+        return cur.rowcount > 0
 
     # --- stan listy zakupów (migracja v7) ---
 
