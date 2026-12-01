@@ -98,7 +98,7 @@
           <b class="dz-meal-title">{{ m.title }}</b>
           <span class="dz-meal-meta dz-num">
             {% if m.p1 is not none %}{{ v.person_labels[0] }} {{ por(m.p1) }} porcji · {{ m.kcal1 }} kcal{% endif %}
-            {% if m.p2 is not none %} · {{ v.person_labels[1] }} {{ por(m.p2) }} porcji · {{ m.kcal2 }} kcal{% endif %}
+            {% if m.p2 is not none %}{% if m.p1 is not none %} · {% endif %}{{ v.person_labels[1] }} {{ por(m.p2) }} porcji · {{ m.kcal2 }} kcal{% endif %}
           </span>
           <span class="dz-meal-tags">
             {% if m.estimated %}<span class="dz-chip dz-chip--plain">szacunek</span>{% endif %}

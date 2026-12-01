@@ -535,6 +535,21 @@ def test_also_for_other_person_with_multiplier(tmp_path: Path) -> None:
     assert store.meal_log_items(today, 2, "breakfast")[0].amount == 15.0
 
 
+def test_editing_a_snack_cannot_copy_it_to_the_other_person(tmp_path: Path) -> None:
+    client, store = _client(tmp_path)
+    _demo(store)
+    today = date.today()
+    data = _rows(_open(client, "przekaska"), ("masło", "10", "g"))
+    assert _check_and_save(client, data).status_code == 303
+    (snack,) = store.snacks(today, today)
+    page = client.get(f"/wpis?dzien={today.isoformat()}&osoba=1&slot=przekaska&id={snack.id}")
+    assert 'name="tez"' not in page.text
+    edit = _fields(page)
+    refused = _check_and_save(client, _rows(edit, ("masło", "20", "g")), tez="1", mnoznik="1")
+    assert refused.status_code == 200 and "Edytowanej przekąski nie można" in refused.text
+    assert [s.id for s in store.snacks(today, today)] == [snack.id]
+
+
 def test_two_snacks_sum_edit_and_delete(tmp_path: Path) -> None:
     client, store = _client(tmp_path)
     _demo(store)  # bez planu
@@ -552,10 +567,9 @@ def test_two_snacks_sum_edit_and_delete(tmp_path: Path) -> None:
     url = f"/wpis?dzien={today.isoformat()}&osoba=1&slot=przekaska&id={first.id}"
     form = _fields(client.get(url))
     assert (form["id"], form["ilosc0"]) == (str(first.id), "10")
-    _submit(client, form | {"ilosc0": "30", "tez": "1"}, "zapisz")
+    _submit(client, form | {"ilosc0": "30"}, "zapisz")
     mine = [s for s in store.snacks(today, today) if s.person_id == 1]
     assert [(s.id, round(s.kcal)) for s in mine] == [(first.id, 222), (second.id, 148)]
-    assert [s.person_id for s in store.snacks(today, today)] == [1, 1, 2]  # druga osoba: nowa przekąska
 
     wrong = {"dzien": today.isoformat(), "osoba": "2", "id": str(first.id)}
     assert _location(client.post("/dzis/usun-przekaske", data=wrong))["notice"] == ["bad"]

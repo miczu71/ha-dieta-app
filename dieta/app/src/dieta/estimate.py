@@ -65,14 +65,24 @@ class NutritionSeed:
     def _qualifiers_in(self, text: str) -> set[str]:
         return {q for q in self._qualifiers if re.search(rf"(?<!\w){re.escape(q)}", text)}
 
+    def exact_only(self) -> NutritionSeed:
+        """Ta sama tabela bez dopasowania frazowego (własne posiłki nie podmieniają nazw)."""
+        return _ExactSeed(self._entries, self._qualifiers)
+
+    def _exact(self, norm: str) -> tuple[str, Per100] | None:
+        for entry in self._entries:
+            if norm in entry.keys:
+                return entry.name, entry.values
+        return None
+
     def find(self, name: str) -> tuple[str, Per100] | None:
         """(kanoniczna nazwa, wartości) dla nazwy; najpierw dokładne dopasowanie, potem najdłuższa fraza."""
         norm = normalize_name(name)
         if not norm:
             return None
-        for entry in self._entries:
-            if norm in entry.keys:
-                return entry.name, entry.values
+        exact = self._exact(norm)
+        if exact is not None:
+            return exact
         best: _Entry | None = None
         best_len = 0
         wanted = self._qualifiers_in(norm)
@@ -87,6 +97,11 @@ class NutritionSeed:
         if best is None:
             return None
         return best.name, best.values
+
+
+class _ExactSeed(NutritionSeed):
+    def find(self, name: str) -> tuple[str, Per100] | None:
+        return self._exact(normalize_name(name))
 
 
 @dataclass(frozen=True)

@@ -51,8 +51,11 @@
     {% if totals %}
     <p class="dz-num" role="status">Razem: {{ '%.0f' % totals.kcal }} kcal · białko {{ por(totals.protein) }} g · tłuszcz {{ por(totals.fat) }} g · węglowodany {{ por(totals.carbs) }} g</p>
     {% endif %}
+    {% if snack_id is none %}
     <label class="dz-check"><input type="checkbox" name="tez" value="1"{% if also %} checked{% endif %}> Zapisz też dla: {{ other_label }}</label>
     <label>Porcja drugiej osoby (mnożnik) <input name="mnoznik" value="{{ multiplier }}" inputmode="decimal"></label>
+    {% if slot != 'przekaska' %}<p class="dz-sub">„Zapisz też dla” zastąpi wpis drugiej osoby w tym posiłku, jeśli już jest.</p>{% endif %}
+    {% endif %}
     <div class="dz-entry-template">
       <label>Nazwa szablonu <input name="nazwa_szablonu" value="{{ template_name }}" maxlength="80" autocomplete="off"></label>
       <button class="dz-btn dz-btn--ghost dz-tap" type="submit" name="akcja" value="szablon">Zapisz jako szablon</button>

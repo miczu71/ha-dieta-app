@@ -10,7 +10,7 @@ import pytest
 from test_web_plan import _demo
 
 from dieta import plan_service as svc
-from dieta import push
+from dieta import planner, push
 from dieta.realization import DayLog, MealLog, MealPerson, PersonDayLog
 from dieta.settings import Settings
 from dieta.store import Store
@@ -165,6 +165,17 @@ def test_yesterday_unanswered_includes_own_slot(tmp_path: Path) -> None:
 
     assert push.run_once(settings, store, TODAY, sender=sender) == "sent"
     assert "Wczoraj bez odpowiedzi: Ala 3, Olek 3" in messages[0]
+
+
+def test_run_once_sends_when_every_slot_is_own(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    store = Store(settings.db_path)
+    _demo(store)
+    for pid in (1, 2):
+        store.set_own_slots(pid, list(planner.SLOTS))
+    svc.generate(store, settings, WEEK, seed=1)
+    svc.approve(store, WEEK)
+    assert push.run_once(settings, store, TODAY, sender=lambda *_: True) == "sent"
 
 
 class _Response:

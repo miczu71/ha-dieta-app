@@ -115,7 +115,7 @@ def run_once(
     if store.get_meta(META_LAST) == today.isoformat():
         return "already_sent"
     day = realization.day_log(store, settings, today, today)
-    if day.plan_status != "approved" or not day.meals:
+    if day.plan_status != "approved" or not (day.meals or any(o.own for o in day.own)):
         return "no_plan"
     yesterday = realization.unanswered_for(store, today - timedelta(days=1), today)
     labels = {pid: person_name(store, settings, pid) for pid in PERSON_IDS}

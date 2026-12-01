@@ -306,3 +306,24 @@ def test_default_describer_needs_llm_and_uses_short_timeout(
     other = dictionary.llm_ask_from(configured)
     assert other is not None and other(["mleko"]) is None
     assert seen == [60, dictionary.LLM_TIMEOUT_S]
+
+
+def test_longer_name_is_not_replaced_by_a_shorter_ingredient(store: Store, seed: NutritionSeed) -> None:
+    ing = store.upsert_ingredient("mleko", None)
+    store.save_ingredient_nutrition(
+        ing, kcal=46, protein=3.3, carbs=4.8, fat=1.5, piece_g=None,
+        source="table", confidence="high", status="auto",
+    )  # fmt: skip
+    (preview,) = resolve(store, seed, [LineInput("mleko owsiane", 200, "g")], own_meals.no_fill)
+    assert (preview.name, preview.origin, preview.in_db) == ("mleko owsiane", "none", False)
+
+
+@pytest.mark.parametrize(("confidence", "status"), [("high", "auto"), ("low", "pending")])
+def test_unsure_lookup_value_waits_for_approval(
+    store: Store, seed: NutritionSeed, confidence: str, status: str
+) -> None:
+    values = Values(100, 1, 2, 3)
+    sub = Submitted("xyzzy", values, values, "llm", confidence)
+    previews = resolve(store, seed, [LineInput("xyzzy", 100, "g", sub)], _forbidden)
+    (write,) = own_meals._nutrition_writes(store, previews)
+    assert write.status == status

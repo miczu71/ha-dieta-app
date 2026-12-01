@@ -28,6 +28,7 @@ from dieta.settings import Settings
 from dieta.store import (
     PERSON_IDS,
     EntryItem,
+    EstStatus,
     MealLogEntry,
     MealTemplate,
     NutritionSource,
@@ -339,6 +340,8 @@ def _merge(sub: Submitted, base: Values) -> Values:
 
 def resolve(store: Store, seed: NutritionSeed, lines: Sequence[LineInput], fill: Filler) -> list[Preview]:
     """Nazwa → składnik i wartości (formularz, baza, automat). Nic nie zapisuje."""
+    # „mleko owsiane” to nie „mleko”: nazwę, wagę sztuki i wartości z tabeli bierzemy tylko dokładne
+    seed = seed.exact_only()
     rows = store.ingredient_nutrition()
     by_name: dict[str, tuple[str, int]] = {}
     for ing_id, name in store.ingredient_names().items():
@@ -471,8 +474,11 @@ def _nutrition_writes(store: Store, previews: Sequence[Preview]) -> list[Nutriti
             )
         else:
             assert p.source is not None  # ``check_previews``
+            confidence = p.confidence or "low"
+            # niepewne wartości z automatu idą do kolejki „Do zatwierdzenia”, jak w ``finalize``
+            status: EstStatus = "auto" if confidence == "high" else "pending"
             writes[p.name] = NutritionWrite(
-                p.name, v.kcal, protein, carbs, fat, piece, p.source, p.confidence or "low", "auto"
+                p.name, v.kcal, protein, carbs, fat, piece, p.source, confidence, status
             )
     return list(writes.values())
 
@@ -524,6 +530,9 @@ def save(
     error = _check_complete(previews)
     if error is None and also_multiplier is not None and not 0 < also_multiplier <= MAX_MULTIPLIER:
         error = f"Mnożnik: liczba większa od 0 do {MAX_MULTIPLIER:g}."
+    if error is None and also_multiplier is not None and snack_id is not None:
+        # druga osoba dostałaby nową kopię przy każdej edycji
+        error = "Edytowanej przekąski nie można zapisać także dla drugiej osoby."
     if error is not None:
         return SaveResult(rz.NOTICE_BAD, person_id, error)
 
