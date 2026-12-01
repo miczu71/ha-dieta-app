@@ -9,7 +9,7 @@ Plan ogólny: `PLAN_E10.md`. Kroki wykonawcze: etap A `PLAN_E10_A.md`, E10a–E1
 | E10-0 | wywiad `grill-me`, `PLAN_E10_B.md` | zrobione 2026-12-01 |
 | E10a | migracja v13, „własne” per osoba i posiłek, planer | zrobione 2026-12-01 (`c2d1b5d`): 864 testy, verifier APPROVE, CI zielone |
 | E10b | formularz składników, własne posiłki i przekąski w Dziś, bilans | zrobione 2026-12-01 (`c2c2387`): 910 testów, verifier APPROVE po 1 REJECT, CI zielone |
-| E10c | szablony „Moje posiłki” | czeka |
+| E10c | szablony „Moje posiłki” | zrobione 2026-12-01 (`a3d555a`): 929 testów w worktree + 72 po poprawce, verifier REJECT (1 z 2 zarzutów trafny), CI zielone |
 | E10d | opis tekstem przez LLM, wydanie 0.7.0 | czeka |
 
 Rollback: A — powrót do 0.6.1 (bez migracji bazy). E10 — kopia `dieta.db.pre-v13` i powrót do 0.6.2.
@@ -43,3 +43,12 @@ zamiast < 100 ms.
   wysłaniu, gdy nic nie znalazł; `seed.find` dopasowuje po frazie (nowa nazwa może trafić w inny składnik
   z tabeli); `MAX_MACRO` nie jest sprawdzany dla sum wpisu; odstęp nad pierwszym nagłówkiem karty posiłków
   (stary styl). Zrzuty Dziś i `wpis` (390 px) obejrzane — układ poprawny.
+
+## Po E10c
+
+- Szablon = nazwa (porównywana `casefold`), slot i pozycje bez wartości; wpis z szablonu (`POST dzis/szablon`)
+  używa `om.no_fill` (bez sieci) i nie zapisuje do słownika; tytuł wpisu = nazwa szablonu.
+- Gdy wpis z szablonu się nie uda, strona `wpis` ma wiersze przemnożone i pustą nazwę szablonu (poprawka po
+  verifierze); „Zapisz” da wtedy tytuł z nazw składników.
+- Przegląd końcowy: obejrzeć zrzuty 390 px sekcji „Z szablonu” (Dziś i `wpis`) — nie były oglądane; zły mnożnik
+  daje ogólne „Nieprawidłowe żądanie”; testy nie sprawdzają osobno każdego z trzech miejsc `<details>` w Dziś.
