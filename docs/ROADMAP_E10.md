@@ -10,7 +10,8 @@ Plan ogólny: `PLAN_E10.md`. Kroki wykonawcze: etap A `PLAN_E10_A.md`, E10a–E1
 | E10a | migracja v13, „własne” per osoba i posiłek, planer | zrobione 2026-12-01 (`c2d1b5d`): 864 testy, verifier APPROVE, CI zielone |
 | E10b | formularz składników, własne posiłki i przekąski w Dziś, bilans | zrobione 2026-12-01 (`c2c2387`): 910 testów, verifier APPROVE po 1 REJECT, CI zielone |
 | E10c | szablony „Moje posiłki” | zrobione 2026-12-01 (`a3d555a`): 929 testów w worktree + 72 po poprawce, verifier REJECT (1 z 2 zarzutów trafny), CI zielone |
-| E10d | opis tekstem przez LLM, wydanie 0.7.0 | czeka |
+| E10d | opis tekstem przez LLM | zrobione 2026-12-01 (`2ec258a`): 970 testów, verifier APPROVE, CI zielone |
+| E10-wydanie | simplify, code-review, wydanie 0.7.0, weryfikacja na żywo | w toku: simplify zrobione (`2a736a3`, CI zielone); czeka code-review |
 
 Rollback: A — powrót do 0.6.1 (bez migracji bazy). E10 — kopia `dieta.db.pre-v13` i powrót do 0.6.2.
 
@@ -52,3 +53,13 @@ zamiast < 100 ms.
   verifierze); „Zapisz” da wtedy tytuł z nazw składników.
 - Przegląd końcowy: obejrzeć zrzuty 390 px sekcji „Z szablonu” (Dziś i `wpis`) — nie były oglądane; zły mnożnik
   daje ogólne „Nieprawidłowe żądanie”; testy nie sprawdzają osobno każdego z trzech miejsc `<details>` w Dziś.
+
+## Po E10d i simplify (przed wydaniem)
+
+- Zrzuty 390 px (Dziś „Z szablonu”, `wpis` z polem opisu i szablonami) obejrzane 2026-12-01 — układ poprawny.
+- Do code-review: lookup w trakcie żądania (OFF co ≥6 s, do 20 nieznanych składników); Dziś renderuje listę
+  szablonów w każdym pickerze (rośnie z liczbą szablonów); `make_llm_ask` po cichu pomija nie-obiekty
+  z odpowiedzi (nie liczą się do „Pominięto”); przy 20 wypełnionych wierszach „opisz” i tak woła LLM.
+- Pominięte w simplify (zmiana zachowania albo zakres): `mark` przez `entry_target`; błąd `dzis/szablon` przez
+  przekierowanie zamiast `root`; indeks `snack(day)`.
+- `CHANGELOG.md` bez wpisu 0.7.0 (dopisać przy wydaniu).
