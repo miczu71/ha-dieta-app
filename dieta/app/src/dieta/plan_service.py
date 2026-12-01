@@ -278,10 +278,16 @@ def _profile_own_slots(store: Store) -> OwnSlots:
     return [list(store.own_slots(pid)) for pid in PERSON_IDS]
 
 
+def frozen_setup(plan: PlanRow) -> tuple[OwnSlots, dict[str, int]]:
+    """Sloty „własne” i udziały slotów z chwili generacji; plany sprzed E10 nie mają „własnych”."""
+    params = json.loads(plan.params_json)
+    own: OwnSlots = params.get("own_slots", [[], []])
+    pct: dict[str, int] = params.get("config", {}).get("slot_pct", {})
+    return own, pct
+
+
 def _frozen_own_slots(plan: PlanRow) -> OwnSlots:
-    """Zbiór z chwili generacji planu; plany sprzed E10 nie mają klucza → pusty."""
-    own: OwnSlots = json.loads(plan.params_json).get("own_slots", [[], []])
-    return own
+    return frozen_setup(plan)[0]
 
 
 def _plan_targets(store: Store, settings: Settings, plan: PlanRow) -> planner.Targets:

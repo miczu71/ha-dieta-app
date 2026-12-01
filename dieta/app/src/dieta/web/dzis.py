@@ -7,8 +7,8 @@ a okno edycji, status planu i migawki liczy serwis. Formularz wpisu działa bez 
 
 from __future__ import annotations
 
-import math
 from collections.abc import Sequence
+from dataclasses import astuple
 from datetime import date, timedelta
 from typing import Annotated
 from urllib.parse import urlencode
@@ -41,7 +41,7 @@ NOTICE_TEXT = {
 
 # Pola wiersza składnika w formularzu wpisu (w HTML z numerem wiersza na końcu). ``dla`` = składnik, dla
 # którego pokazano wartości; ``o*`` = wartości pierwotne.
-VALUE_FIELDS = ("kcal", "b", "t", "w", "szt")
+VALUE_FIELDS = ("kcal", "b", "w", "t", "szt")  # kolejność jak w ``om.Values``
 ORIGINAL_FIELDS = tuple(f"o{f}" for f in VALUE_FIELDS)
 ROW_FIELDS = ("nazwa", "ilosc", "jm", "dla", *VALUE_FIELDS, *ORIGINAL_FIELDS, "zrodlo", "pewnosc")
 MIN_ROWS, MORE_ROWS = 3, 3
@@ -60,16 +60,10 @@ def _strict_day(raw: str) -> date | None:
 
 def _number(raw: str) -> tuple[bool, float | None]:
     """Pusty tekst → (True, None); liczba (przecinek lub kropka) → (True, wartość); reszta → (False, None)."""
-    text = raw.strip().replace(",", ".")
-    if not text:
+    if not raw.strip():
         return True, None
-    try:
-        value = float(text)
-    except ValueError:
-        return False, None
-    if not math.isfinite(value):
-        return False, None
-    return True, value
+    value = om.parse_number(raw)
+    return value is not None, value
 
 
 def _int(raw: str) -> int | None:
@@ -102,8 +96,7 @@ def _values(row: Row, prefix: str = "") -> om.Values | None:
     parsed = [_number(row[prefix + f]) for f in VALUE_FIELDS]
     if not all(ok for ok, _ in parsed):
         return None
-    kcal, protein, fat, carbs, piece = (value for _, value in parsed)
-    return om.Values(kcal, protein, carbs, fat, piece)
+    return om.Values(*(value for _, value in parsed))
 
 
 def _lines(rows: Sequence[Row]) -> tuple[list[om.LineInput], str | None]:
@@ -126,7 +119,7 @@ def _lines(rows: Sequence[Row]) -> tuple[list[om.LineInput], str | None]:
 def _show(row: Row, p: om.Preview) -> None:
     """Przepisuje podgląd do pól wiersza (rozpoznana nazwa, wartości, pierwotne, opis źródła)."""
     row["dla"] = p.name
-    shown, original = ((v.kcal, v.protein, v.fat, v.carbs, v.piece_g) for v in (p.values, p.original))
+    shown, original = astuple(p.values), astuple(p.original)
     for field, value, before in zip(VALUE_FIELDS, shown, original, strict=True):
         # wpis użytkownika wraca bez zaokrąglania; niezmienione pole musi być równe pierwotnemu
         row[field] = _fmt(value) if value == before else _fmt(value, 8)
@@ -149,9 +142,20 @@ def _show(row: Row, p: om.Preview) -> None:
     row["info"] = info
 
 
+def _row(item: EntryItem | TemplateItem | om.LineInput, places: int = 2) -> Row:
+    return {**_blank_row(), "nazwa": item.name, "ilosc": _fmt(item.amount, places), "jm": item.unit}
+
+
 def _stored_rows(items: Sequence[EntryItem | TemplateItem | om.LineInput], places: int = 2) -> list[Row]:
-    rows = [{**_blank_row(), "nazwa": i.name, "ilosc": _fmt(i.amount, places), "jm": i.unit} for i in items]
+    """Wiersze zapisanych pozycji plus puste do uzupełnienia."""
+    rows = [_row(i, places) for i in items]
     return rows + [_blank_row() for _ in range(max(MIN_ROWS - len(rows), 1))]
+
+
+def _show_all(rows: Sequence[Row], previews: Sequence[om.Preview]) -> None:
+    """Podglądy idą w kolejności wypełnionych wierszy."""
+    for row, preview in zip(filter(_filled, rows), previews, strict=True):
+        _show(row, preview)
 
 
 async def _form_data(request: Request) -> dict[str, str]:
@@ -232,6 +236,21 @@ def make_dzis_router(
         meal_id = _int(raw)
         return next((t for t in store.own_meals() if t.id == meal_id), None)
 
+    def check_target(
+        dzien: str, osoba: str, slot: str, raw_id: str, prefix: str = "../"
+    ) -> tuple[date, int, int | None] | Response:
+        """(dzień, osoba, id przekąski), gdy wpis jest dozwolony; inaczej przekierowanie z powodem."""
+        today = date.today()
+        day = _strict_day(dzien)
+        if day is None or (raw_id and _int(raw_id) is None):
+            return go(day or today, rz.NOTICE_BAD, prefix)
+        person = _int(osoba) or 0
+        snack_id = _int(raw_id) if slot == om.SNACK else None
+        notice, target = rz.entry_target(store, settings, day, person, slot, today, snack_id=snack_id)
+        if target is None:
+            return go(day, notice, prefix)
+        return day, person, snack_id
+
     @router.get("/wpis")
     def entry_page(
         request: Request,
@@ -241,15 +260,10 @@ def make_dzis_router(
         id: str = "",
         szablon: str = "",
     ) -> Response:
-        today = date.today()
-        day = _strict_day(dzien)
-        if day is None or (id and _int(id) is None):
-            return go(today, rz.NOTICE_BAD, "")
-        person = _int(osoba) or 0
-        snack_id = _int(id) if slot == om.SNACK else None
-        notice, target = rz.entry_target(store, settings, day, person, slot, today, snack_id=snack_id)
-        if target is None:
-            return go(day, notice, "")
+        checked = check_target(dzien, osoba, slot, id, "")
+        if isinstance(checked, Response):
+            return checked
+        day, person, snack_id = checked
         if szablon:
             template = find_template(szablon)
             if template is None:
@@ -265,16 +279,11 @@ def make_dzis_router(
     @router.post("/wpis")
     def save_entry(request: Request, data: Annotated[dict[str, str], Depends(_form_data)]) -> Response:
         today = date.today()
-        day = _strict_day(data.get("dzien", ""))
-        raw_id = data.get("id", "")
-        if day is None or (raw_id and _int(raw_id) is None):
-            return go(today, rz.NOTICE_BAD, "")
-        person = _int(data.get("osoba", "")) or 0
         slot = data.get("slot", "")
-        snack_id = _int(raw_id) if slot == om.SNACK else None
-        notice, target = rz.entry_target(store, settings, day, person, slot, today, snack_id=snack_id)
-        if target is None:
-            return go(day, notice, "")
+        checked = check_target(data.get("dzien", ""), data.get("osoba", ""), slot, data.get("id", ""), "")
+        if isinstance(checked, Response):
+            return checked
+        day, person, snack_id = checked
         action = data.get("akcja", "")
         also = data.get("tez") == "1"
         multiplier = data.get("mnoznik", "1")
@@ -316,14 +325,13 @@ def make_dzis_router(
             if skipped:
                 notice_skipped = f"Pominięto pozycji z opisu: {skipped}."
             if added:
-                rows = filled + _stored_rows(added)[: len(added)]
+                rows = filled + [_row(line) for line in added]
                 description = ""
         lines, error = _lines(rows)
         if error is not None:
             return page(error)
         previews = om.resolve(store, seed, lines, lookup)
-        for row, preview in zip(filter(_filled, rows), previews, strict=True):
-            _show(row, preview)
+        _show_all(rows, previews)
         totals = om.sum_totals(previews)
         if action not in ("zapisz", "szablon"):
             return page(om.check_previews(previews) or "", totals)
@@ -339,10 +347,7 @@ def make_dzis_router(
             template_name = om.clean_name(template_name)
             # wiersze od nowa z bazy, żeby kolejne poprawki liczyły się od zapisanych wartości
             lines = [om.LineInput(p.name, p.amount, p.unit) for p in previews]
-            for row, preview in zip(
-                filter(_filled, rows), om.resolve(store, seed, lines, om.no_fill), strict=True
-            ):
-                _show(row, preview)
+            _show_all(rows, om.resolve(store, seed, lines, om.no_fill))
             return page(totals=totals, message=f"Zapisano szablon „{template_name}”.")
         factor = None
         if also:
@@ -379,14 +384,10 @@ def make_dzis_router(
     ) -> Response:
         """Wpis z szablonu jednym POST-em; wartości tylko z bazy, bez zapisu do słownika."""
         today = date.today()
-        day = _strict_day(dzien)
-        if day is None or (id and _int(id) is None):
-            return go(day or today, rz.NOTICE_BAD)
-        person = _int(osoba) or 0
-        snack_id = _int(id) if slot == om.SNACK else None
-        notice, target = rz.entry_target(store, settings, day, person, slot, today, snack_id=snack_id)
-        if target is None:
-            return go(day, notice)
+        checked = check_target(dzien, osoba, slot, id)
+        if isinstance(checked, Response):
+            return checked
+        day, person, snack_id = checked
         template = find_template(szablon)
         factor = om.parse_number(mnoznik.strip() or "1")
         if template is None or factor is None or not 0 < factor <= om.MAX_MULTIPLIER:
@@ -399,8 +400,7 @@ def make_dzis_router(
         if result.error is None:
             return go(day, result.notice)
         rows = _stored_rows(lines, 8)
-        for row, preview in zip(filter(_filled, rows), previews, strict=True):
-            _show(row, preview)
+        _show_all(rows, previews)
         return wpis_page(
             request,
             day,
@@ -422,15 +422,10 @@ def make_dzis_router(
         id: str = Form(""),
         szablon: str = Form(""),
     ) -> Response:
-        today = date.today()
-        day = _strict_day(dzien)
-        if day is None or (id and _int(id) is None):
-            return go(day or today, rz.NOTICE_BAD)
-        person = _int(osoba) or 0
-        snack_id = _int(id) if slot == om.SNACK else None
-        notice, target = rz.entry_target(store, settings, day, person, slot, today, snack_id=snack_id)
-        if target is None:
-            return go(day, notice)
+        checked = check_target(dzien, osoba, slot, id)
+        if isinstance(checked, Response):
+            return checked
+        day, person, snack_id = checked
         template = find_template(szablon)
         if template is None or not store.delete_own_meal(template.id):
             return go(day, rz.NOTICE_BAD)

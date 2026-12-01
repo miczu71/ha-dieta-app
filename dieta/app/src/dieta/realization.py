@@ -8,14 +8,13 @@ do wpisu; przekąski leżą osobno i tylko dodają się do bilansu.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 
 from . import planner
 from .names import person_name
-from .plan_service import DAY_NAMES, candidates_for, monday, plan_config
+from .plan_service import DAY_NAMES, candidates_for, frozen_setup, monday, plan_config
 from .settings import Settings
 from .store import PERSON_IDS, MealLogEntry, PlanMeal, PlanRow, PlanSession, SnackEntry, Store
 from .targets import person_targets
@@ -167,8 +166,7 @@ def _enabled_own(own: Sequence[Sequence[str]], pct: Mapping[str, float]) -> dict
 
 def _frozen_own(plan: PlanRow) -> dict[int, tuple[str, ...]]:
     """Włączone sloty własne zamrożone w planie (plany sprzed E10: brak)."""
-    params = json.loads(plan.params_json)
-    return _enabled_own(params.get("own_slots", [[], []]), params.get("config", {}).get("slot_pct", {}))
+    return _enabled_own(*frozen_setup(plan))
 
 
 def _slot_setup(
@@ -179,7 +177,8 @@ def _slot_setup(
         profile = [store.own_slots(pid) for pid in PERSON_IDS]
         pct = plan_config(settings).slot_pct
         return _enabled_own(profile, pct), pct
-    return _frozen_own(plan), json.loads(plan.params_json).get("config", {}).get("slot_pct", {})
+    own, pct = frozen_setup(plan)
+    return _enabled_own(own, pct), pct
 
 
 @dataclass(frozen=True)

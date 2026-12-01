@@ -17,6 +17,7 @@ from dieta import realization as rz
 from dieta.dictionary import AskFn, llm_ask_from, normalize_name
 from dieta.estimate import NutritionSeed
 from dieta.nutrition_lookup import (
+    MAX_KCAL_100G,
     NUTRITION_PROMPT,
     NutritionValue,
     OffClient,
@@ -54,7 +55,7 @@ MEAL_PROMPT = (
     "Odpowiedz WYŁĄCZNIE tablicą JSON, bez komentarza."
 )
 # Zakresy wartości na 100 g: kcal 0..900, białko/tłuszcz/węgle 0..100.
-MAX_KCAL_PER_100 = 900.0
+MAX_KCAL_PER_100 = MAX_KCAL_100G
 MAX_MACRO_PER_100 = 100.0
 # Źródła, które formularz może przysłać dla niezmienionej wartości z automatu.
 AUTO_SOURCES: tuple[NutritionSource, ...] = ("table", "off", "llm")
@@ -140,7 +141,7 @@ def default_filler(settings: Settings) -> Filler:
             items,
             seed,
             OffClient(make_off_fetch()),
-            llm_ask_from(settings, NUTRITION_PROMPT),
+            llm_ask_from(settings, NUTRITION_PROMPT, timeout=MEAL_TIMEOUT_S),
             found.__setitem__,
         )
         return found
