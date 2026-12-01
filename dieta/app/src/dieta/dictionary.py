@@ -179,7 +179,7 @@ def prompt_safe(name: str) -> str:
 
 
 def make_llm_ask(
-    url: str, key: str, prompt: str = PROMPT
+    url: str, key: str, prompt: str = PROMPT, timeout: float = LLM_TIMEOUT_S
 ) -> Callable[[list[str]], list[dict[str, object]] | None]:
     """Zwraca `ask(names)` wołające {url}/v1/chat/completions.
 
@@ -203,7 +203,7 @@ def make_llm_ask(
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=LLM_TIMEOUT_S) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 payload = json.loads(read_limited(resp, LLM_MAX_BYTES))
             text = str(payload["choices"][0]["message"]["content"]).strip()
             data = json.loads(text[text.index("[") : text.rindex("]") + 1])
@@ -220,8 +220,8 @@ def make_llm_ask(
     return ask
 
 
-def llm_ask_from(settings: Settings, prompt: str = PROMPT) -> AskFn | None:
+def llm_ask_from(settings: Settings, prompt: str = PROMPT, timeout: float = LLM_TIMEOUT_S) -> AskFn | None:
     """`ask` z opcji add-onu albo None, gdy LLM nie jest skonfigurowany (brak url/klucza)."""
     if not (settings.llm_url and settings.llm_key):
         return None
-    return make_llm_ask(settings.llm_url, settings.llm_key, prompt)
+    return make_llm_ask(settings.llm_url, settings.llm_key, prompt, timeout)

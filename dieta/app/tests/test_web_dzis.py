@@ -289,6 +289,7 @@ class _Form(HTMLParser):
         self.data: dict[str, str] = {}
         self._inside = False
         self._select = ""
+        self._textarea = ""
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         a = {k: v or "" for k, v in attrs}
@@ -299,6 +300,9 @@ class _Form(HTMLParser):
         if tag == "input" and "name" in a:
             if a.get("type") != "checkbox" or "checked" in a:
                 self.data[a["name"]] = a.get("value", "")
+        elif tag == "textarea":
+            self._textarea = a["name"]
+            self.data[self._textarea] = ""
         elif tag == "select":
             self._select = a["name"]
         elif tag == "option" and self._select and "selected" in a:
@@ -309,6 +313,12 @@ class _Form(HTMLParser):
             self._inside = False
         if tag == "select":
             self._select = ""
+        if tag == "textarea":
+            self._textarea = ""
+
+    def handle_data(self, data: str) -> None:
+        if self._textarea:
+            self.data[self._textarea] += data
 
 
 def _fields(page: httpx.Response) -> dict[str, str]:
@@ -849,3 +859,149 @@ def test_template_name_is_escaped(tmp_path: Path) -> None:
     for url in ("/dzis", f"/wpis?dzien={date.today().isoformat()}&osoba=1&slot=breakfast"):
         text = client.get(url).text
         assert "&lt;script&gt;" in text and "<script>" not in text
+
+
+MEAL: list[dict[str, object]] = [{"skladnik": "jajko", "gramy": 180}, {"skladnik": "masło", "gramy": 10}]
+
+
+def _describing_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: list[dict[str, object]] | None
+) -> tuple[TestClient, Store, list[list[str]]]:
+    calls: list[list[str]] = []
+
+    def ask(names: list[str]) -> list[dict[str, object]] | None:
+        calls.append(names)
+        return reply
+
+    monkeypatch.setattr(own_meals, "default_describer", lambda settings: ask)
+    client, store = _own_client(tmp_path)
+    return client, store, calls
+
+
+def _describe(client: TestClient, data: dict[str, str], text: str = "3 jajka na maśle") -> httpx.Response:
+    return _submit(client, data | {"opis": text}, "opisz")
+
+
+def test_description_fills_rows_and_only_save_writes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, store, calls = _describing_client(tmp_path, monkeypatch, MEAL)
+    today = date.today()
+    first = client.get(f"/wpis?dzien={today.isoformat()}&osoba=1&slot=breakfast")
+    assert "Opisz posiłek" in first.text and 'maxlength="300"' in first.text
+    assert 'value="opisz"' in first.text
+    names = set(store.ingredient_names().values())
+
+    page = _describe(client, _fields(first))
+    assert calls == [["3 jajka na maśle"]]
+    form = _fields(page)
+    assert (form["nazwa0"], form["ilosc0"], form["jm0"]) == ("jajko", "180", "g")
+    assert (form["nazwa1"], form["ilosc1"], form["jm1"]) == ("masło", "10", "g")
+    assert form["dla0"] == "jajka" and "nazwa2" not in form
+    assert form["opis"] == ""
+    assert "Razem:" in page.text and "z tabeli" in page.text and "Pominięto" not in page.text
+    assert _nothing_logged(store)
+    assert store.ingredient_nutrition() == {}
+    assert set(store.ingredient_names().values()) == names
+
+    assert _submit(client, form, "zapisz").status_code == 303
+    (row,) = store.meal_log(today, today)
+    assert row.title == "jajka, masło" and row.kcal > 0
+
+
+def test_description_appends_after_filled_rows_and_keeps_other_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, store, _ = _describing_client(tmp_path, monkeypatch, MEAL)
+    data = _open(client, "breakfast") | {"nazwa1": "masło", "ilosc1": "5", "jm1": "g"}
+    data |= {"mnoznik": "1,5", "nazwa_szablonu": "Moje", "tez": "1"}
+    form = _fields(_describe(client, data))
+    assert [(form[f"nazwa{i}"], form[f"ilosc{i}"]) for i in range(3)] == [
+        ("masło", "5"),
+        ("jajko", "180"),
+        ("masło", "10"),
+    ]
+    assert "nazwa3" not in form
+    assert (form["mnoznik"], form["nazwa_szablonu"], form["tez"]) == ("1,5", "Moje", "1")
+    assert _nothing_logged(store)
+
+
+def test_description_reports_skipped_items_and_row_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reply = [*MEAL, {"skladnik": "ser", "gramy": -1}, {"skladnik": "ser", "gramy": 10**400}]
+    client, store, _ = _describing_client(tmp_path, monkeypatch, reply)
+    page = _describe(client, _open(client, "breakfast"))
+    assert "Pominięto pozycji z opisu: 2." in page.text
+    assert _fields(page)["nazwa1"] == "masło"
+
+    full = _rows(_open(client, "breakfast"), *[("masło", "1", "g")] * 19)
+    page = _describe(client, full)
+    form = _fields(page)
+    assert form["nazwa19"] == "jajko" and "nazwa20" not in form
+    assert "Pominięto pozycji z opisu: 3." in page.text and form["opis"] == ""
+
+    full = _rows(_open(client, "breakfast"), *[("masło", "1", "g")] * 20)
+    page = _describe(client, full, "coś jeszcze")
+    assert "Pominięto pozycji z opisu: 4." in page.text
+    assert _fields(page)["opis"] == "coś jeszcze"  # nic nie dopisano: opis zostaje
+    assert _nothing_logged(store)
+
+
+@pytest.mark.parametrize(
+    ("reply", "text", "message", "asked"),
+    [
+        (None, "kanapka", "AI jest teraz niedostępne", 1),
+        ([], "kanapka", "Nie udało się odczytać", 1),
+        ([{"skladnik": "ser", "gramy": True}], "kanapka", "Nie udało się odczytać", 1),
+        (MEAL, "   ", "Wpisz opis posiłku", 0),
+        (MEAL, "x" * 301, "maks. 300 znaków", 0),
+    ],
+)
+def test_description_error_keeps_everything(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    reply: list[dict[str, object]] | None,
+    text: str,
+    message: str,
+    asked: int,
+) -> None:
+    client, store, calls = _describing_client(tmp_path, monkeypatch, reply)
+    data = _rows(_open(client, "breakfast"), ("masło", "10", "g"))
+    data |= {"mnoznik": "2", "nazwa_szablonu": "Moje"}
+    page = _describe(client, data, text)
+    assert page.status_code == 200 and 'role="alert"' in page.text and message in page.text
+    form = _fields(page)
+    assert (form["nazwa0"], form["ilosc0"], form["opis"]) == ("masło", "10", text)
+    assert (form["mnoznik"], form["nazwa_szablonu"]) == ("2", "Moje")
+    assert len(calls) == asked
+    assert _nothing_logged(store)
+
+
+def test_description_survives_other_actions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, store, calls = _describing_client(tmp_path, monkeypatch, MEAL)
+    data = _rows(_open(client, "breakfast"), ("masło", "10", "g")) | {"opis": "kanapka"}
+    for action in ("sprawdz", "wiecej", "zapisz", "szablon"):
+        assert _fields(_submit(client, data, action))["opis"] == "kanapka"
+    assert _fields(_submit(client, data | {"ilosc0": "0"}, "zapisz"))["opis"] == "kanapka"
+    assert calls == [] and _nothing_logged(store)
+
+
+def test_description_hidden_without_llm(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    page = client.get(f"/wpis?dzien={date.today().isoformat()}&osoba=1&slot=breakfast")
+    assert "Opisz posiłek" not in page.text
+    assert "<textarea" not in page.text and 'value="opisz"' not in page.text
+    data = _rows(_fields(page), ("masło", "10", "g"))
+    resp = _describe(client, data)
+    assert resp.status_code == 200 and "AI nie jest skonfigurowane" in resp.text
+    assert _fields(resp)["nazwa0"] == "masło" and "dla0" not in _fields(resp)
+    assert _nothing_logged(store)
+
+
+def test_described_ingredient_name_is_escaped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    reply: list[dict[str, object]] = [{"skladnik": '<script>"x"</script>', "gramy": 10}]
+    client, _, _ = _describing_client(tmp_path, monkeypatch, reply)
+    page = _describe(client, _open(client, "breakfast"), "</textarea><script>")
+    assert "&lt;script&gt;" in page.text and "<script>" not in page.text
+    data = _open(client, "breakfast")
+    page = _describe(client, data, "</textarea><script>" + "x" * 300)
+    assert "&lt;/textarea&gt;" in page.text and "<script>" not in page.text

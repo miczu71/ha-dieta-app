@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from dieta import dictionary, own_meals
 from dieta.estimate import NutritionSeed, load_nutrition_seed
 from dieta.nutrition_lookup import NutritionValue, fill_ingredient_nutrition
 from dieta.own_meals import (
@@ -16,12 +17,14 @@ from dieta.own_meals import (
     check_line,
     check_previews,
     check_values,
+    describe,
     line_totals,
     parse_number,
     ready_to_save,
     resolve,
     sum_totals,
 )
+from dieta.settings import Settings
 from dieta.store import Store
 
 
@@ -194,3 +197,112 @@ def test_totals_sum_over_lines(store: Store, seed: NutritionSeed) -> None:
     totals = sum_totals(previews)
     assert totals.kcal == pytest.approx(200.0)
     assert totals.protein == pytest.approx(20.0)
+
+
+def _ask(reply: list[dict[str, object]] | None, calls: list[list[str]] | None = None) -> dictionary.AskFn:
+    def ask(names: list[str]) -> list[dict[str, object]] | None:
+        if calls is not None:
+            calls.append(names)
+        return reply
+
+    return ask
+
+
+def test_describe_returns_lines_in_grams() -> None:
+    calls: list[list[str]] = []
+    reply: list[dict[str, object]] = [
+        {"skladnik": "  jajko   kurze ", "gramy": 180},
+        {"skladnik": "masło", "gramy": 10.5},
+    ]
+    result = describe("  3 jajka\r\nna\tmaśle\x00\u200b ", _ask(reply, calls))
+    assert calls == [["3 jajka na maśle"]]
+    assert result.lines == [LineInput("jajko kurze", 180.0, "g"), LineInput("masło", 10.5, "g")]
+    assert (result.skipped, result.error) == (0, None)
+
+
+def test_describe_does_not_cut_the_description_to_prompt_safe_length() -> None:
+    calls: list[list[str]] = []
+    describe("a" * 300, _ask([{"skladnik": "ryż", "gramy": 1}], calls))
+    assert calls == [["a" * 300]]
+
+
+@pytest.mark.parametrize("text", ["", "   \n ", "\x00\x01", "a" * 301])
+def test_describe_rejects_bad_text_without_asking(text: str) -> None:
+    calls: list[list[str]] = []
+    result = describe(text, _ask([], calls))
+    assert calls == []
+    assert result.lines == [] and result.error
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"skladnik": "", "gramy": 10},
+        {"skladnik": "   ", "gramy": 10},
+        {"skladnik": 5, "gramy": 10},
+        {"gramy": 10},
+        {"skladnik": "x" * 81, "gramy": 10},
+        {"skladnik": "ser"},
+        {"skladnik": "ser", "gramy": "10"},
+        {"skladnik": "ser", "gramy": True},
+        {"skladnik": "ser", "gramy": None},
+        {"skladnik": "ser", "gramy": 0},
+        {"skladnik": "ser", "gramy": -3},
+        {"skladnik": "ser", "gramy": 0.001},
+        {"skladnik": "ser", "gramy": 5001},
+        {"skladnik": "ser", "gramy": float("nan")},
+        {"skladnik": "ser", "gramy": float("inf")},
+        {"skladnik": "ser", "gramy": 10**400},
+    ],
+)
+def test_describe_skips_bad_item_and_counts_it(item: dict[str, object]) -> None:
+    result = describe("kanapka", _ask([item, {"skladnik": "masło", "gramy": 5000}]))
+    assert result.lines == [LineInput("masło", 5000.0, "g")]
+    assert (result.skipped, result.error) == (1, None)
+
+
+def test_describe_drops_unprintable_characters_from_names() -> None:
+    result = describe("kanapka", _ask([{"skladnik": "ser\ud800\x00 żółty", "gramy": 10}]))
+    assert [line.name for line in result.lines] == ["ser żółty"]
+
+
+def test_describe_limits_line_count() -> None:
+    reply: list[dict[str, object]] = [{"skladnik": f"s{i}", "gramy": 1} for i in range(23)]
+    result = describe("dużo", _ask(reply))
+    assert len(result.lines) == 20 and result.skipped == 3
+
+
+@pytest.mark.parametrize("reply", [None, [], [{"skladnik": "ser", "gramy": -1}]])
+def test_describe_without_usable_answer_is_an_error_asked_once(
+    reply: list[dict[str, object]] | None,
+) -> None:
+    calls: list[list[str]] = []
+    result = describe("kanapka", _ask(reply, calls))
+    assert result.lines == [] and result.error and len(calls) == 1
+
+
+def test_describe_error_for_unavailable_ai_differs_from_empty_answer() -> None:
+    assert describe("x", _ask(None)).error != describe("x", _ask([])).error
+
+
+def test_default_describer_needs_llm_and_uses_short_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bare = Settings(data_dir=tmp_path, log_level="info", dev=True)
+    assert own_meals.default_describer(bare) is None
+
+    seen: list[float] = []
+
+    def fake_urlopen(req: object, timeout: float) -> None:
+        seen.append(timeout)
+        raise OSError("brak sieci")
+
+    monkeypatch.setattr(dictionary.urllib.request, "urlopen", fake_urlopen)
+    configured = Settings(
+        data_dir=tmp_path, log_level="info", dev=True, llm_url="http://llm.local:3003", llm_key="K"
+    )
+    ask = own_meals.default_describer(configured)
+    assert ask is not None and ask(["kanapka"]) is None
+    other = dictionary.llm_ask_from(configured)
+    assert other is not None and other(["mleko"]) is None
+    assert seen == [60, dictionary.LLM_TIMEOUT_S]

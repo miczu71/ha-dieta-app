@@ -14,6 +14,13 @@
     <datalist id="skladniki">
       {% for name in ingredients %}<option value="{{ name }}"></option>{% endfor %}
     </datalist>
+    {% if can_describe %}
+    {# textarea, żeby Enter dodawał linię zamiast wysyłać formularz #}
+    <div class="dz-entry-describe">
+      <label>Opisz posiłek <textarea name="opis" rows="2" maxlength="{{ max_description }}">{{ description }}</textarea></label>
+      <button class="dz-btn dz-btn--ghost dz-tap" type="submit" name="akcja" value="opisz">Uzupełnij z opisu</button>
+    </div>
+    {% endif %}
     {% for r in rows %}
     {% set i = loop.index0 %}
     <div class="dz-entry-row">

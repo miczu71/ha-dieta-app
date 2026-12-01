@@ -172,6 +172,7 @@ def make_dzis_router(
 ) -> APIRouter:
     router = APIRouter()
     lookup = fill or om.default_filler(settings)
+    describer = om.default_describer(settings)
     seed = load_nutrition_seed()
 
     def go(day: date, notice: str, prefix: str = "../") -> Response:
@@ -192,6 +193,7 @@ def make_dzis_router(
         multiplier: str = "1",
         template_name: str = "",
         message: str = "",
+        description: str = "",
         root: str = "",
     ) -> Response:
         other = next(pid for pid in PERSON_IDS if pid != person)
@@ -218,6 +220,9 @@ def make_dzis_router(
                 "multiplier": multiplier,
                 "template_name": template_name,
                 "message": message,
+                "can_describe": describer is not None,
+                "description": description,
+                "max_description": om.MAX_DESCRIPTION_CHARS,
                 "root": root,
                 "saved": om.order_templates(store.own_meals(), slot),
             },
@@ -276,6 +281,9 @@ def make_dzis_router(
         rows = _read_rows(data) or [_blank_row()]
         template_name = data.get("nazwa_szablonu", "")
 
+        description = data.get("opis", "")
+        notice_skipped = ""
+
         def page(error: str = "", totals: om.Totals | None = None, message: str = "") -> Response:
             return wpis_page(
                 request,
@@ -289,12 +297,27 @@ def make_dzis_router(
                 also=also,
                 multiplier=multiplier,
                 template_name=template_name,
-                message=message,
+                message=message or notice_skipped,
+                description=description,
             )
 
         if action == "wiecej":
             rows += [_blank_row() for _ in range(min(MORE_ROWS, om.MAX_LINES - len(rows)))]
             return page()
+        if action == "opisz":
+            if describer is None:
+                return page("Opis posiłku jest wyłączony: AI nie jest skonfigurowane.")
+            described = om.describe(description, describer)
+            if described.error is not None:
+                return page(described.error)
+            filled = [row for row in rows if _filled(row)]
+            added = described.lines[: max(om.MAX_LINES - len(filled), 0)]
+            skipped = described.skipped + len(described.lines) - len(added)
+            if skipped:
+                notice_skipped = f"Pominięto pozycji z opisu: {skipped}."
+            if added:
+                rows = filled + _stored_rows(added)[: len(added)]
+                description = ""
         lines, error = _lines(rows)
         if error is not None:
             return page(error)
