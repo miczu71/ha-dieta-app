@@ -78,23 +78,21 @@ def make_catalog_router(
         return urlencode(pairs)
 
     def ordered(f: dict[str, str | int | bool]) -> list[RecipeRow]:
-        """Przepisy po filtrach, posortowane; memoizowane w ``store.cache`` po ``data_version``."""
-        key = (store.data_version, date.today(), tuple(f.items()))
-        cached = store.cache.get("katalog")
-        if cached is not None and cached[0] == key:
-            return cached[1]  # type: ignore[no-any-return]
-        rows = store.recipes(
-            stat_map(),
-            DEFAULT_BASICS,
-            min_familiarity=int(f["prog"]) / 100,
-            category=str(f["kat"]) or None,
-            source=str(f["zrodlo"]) or None,
-            liked_only=bool(f["polubione"]),
-            show_dismissed=bool(f["odrzucone"]),
-        )
-        rows = [r for r in rows if _kcal_match(r, str(f["kcal"]))]
-        store.cache["katalog"] = (key, rows)
-        return rows
+        """Przepisy po filtrach, posortowane; memoizowane do kolejnego zapisu w bazie."""
+
+        def build() -> list[RecipeRow]:
+            rows = store.recipes(
+                stat_map(),
+                DEFAULT_BASICS,
+                min_familiarity=int(f["prog"]) / 100,
+                category=str(f["kat"]) or None,
+                source=str(f["zrodlo"]) or None,
+                liked_only=bool(f["polubione"]),
+                show_dismissed=bool(f["odrzucone"]),
+            )
+            return [r for r in rows if _kcal_match(r, str(f["kcal"]))]
+
+        return store.memo("katalog", (date.today(), tuple(f.items())), build)
 
     def page(request: Request, name: str, **ctx: object) -> Response:
         base = {

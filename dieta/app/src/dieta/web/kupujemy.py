@@ -23,6 +23,7 @@ from ..pipeline import estimate_nutrition
 from ..settings import Settings
 from ..shelf_queue import sync_shelf_queue
 from ..store import (
+    ING_PREFIX,
     MEAL_CATEGORIES,
     IngredientNutrition,
     MappingRow,
@@ -50,7 +51,6 @@ MEAL_LABELS: dict[str, str] = {
     "dessert": "deser",
 }
 TOP_LIMIT = 40
-ING_PREFIX = "ing:"
 SyncRunner = Callable[..., int]  # runner(force=False); ręczne odświeżenie woła z force=True
 
 

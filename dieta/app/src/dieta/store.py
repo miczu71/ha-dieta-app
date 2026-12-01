@@ -8,7 +8,7 @@ import calendar
 import json
 import shutil
 import sqlite3
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field, fields
 from datetime import date, datetime, timedelta
@@ -22,6 +22,7 @@ from dieta.sources.base import Recipe
 from dieta.zakupy_client import CatalogItem, Purchase, ShelfItem
 
 PERSON_IDS = (1, 2)
+ING_PREFIX = "ing:"  # kod mapowania składnika przepisu (bez zakupu)
 CatalogStatus = Literal["rule", "ai", "pending", "approved", "excluded"]
 MappingStatus = Literal["rule", "seed", "ai", "pending", "approved", "excluded"]
 MetaStatus = Literal["rule", "ai", "pending", "approved"]
@@ -604,6 +605,16 @@ class Store:
         i cache nie widziałby cudzych zapisów.
         """
         return _CountingConnection.commits
+
+    def memo[T](self, slot: str, key: tuple[object, ...], build: Callable[[], T]) -> T:
+        """Jednomiejscowy cache wyniku liczonego z bazy; unieważnia go każdy zapis i zmiana ``key``."""
+        full_key = (self.data_version, *key)
+        cached = self.cache.get(slot)
+        if cached is not None and cached[0] == full_key:
+            return cast(T, cached[1])
+        value = build()
+        self.cache[slot] = (full_key, value)
+        return value
 
     def person_names(self) -> dict[int, str]:
         """Nazwy wpisane w UI (tylko istniejące wpisy)."""
@@ -1521,17 +1532,15 @@ class Store:
         )
 
     def count_review_queue(self) -> int:
-        """Liczba wierszy kolejki „Do decyzji” — ten sam warunek co ``web.kupujemy.review_queue``.
-
-        Prefiks ``ing:`` to ``ING_PREFIX`` z ``web.kupujemy`` (import odwrotny dałby cykl, stąd literał).
-        """
+        """Liczba wierszy kolejki „Do decyzji” — ten sam warunek co ``web.kupujemy.review_queue``."""
+        recipe_ing = f"substr(m.code, 1, {len(ING_PREFIX)}) = '{ING_PREFIX}'"
         return self._count(
             "SELECT COUNT(*) FROM mapping m "
             "LEFT JOIN purchase p ON p.code = m.code "
             "LEFT JOIN ingredient i ON i.id = m.ingredient_id "
             "WHERE (m.status = 'pending' AND (p.name IS NOT NULL "
-            "OR (substr(m.code, 1, 4) = 'ing:' AND COALESCE(m.source_name, '') <> ''))) "
-            "OR (substr(m.code, 1, 4) <> 'ing:' AND m.status IN ('rule', 'seed', 'ai') "
+            f"OR ({recipe_ing} AND COALESCE(m.source_name, '') <> ''))) "
+            f"OR (NOT {recipe_ing} AND m.status IN ('rule', 'seed', 'ai') "
             "AND i.durability IS NULL AND p.name IS NOT NULL)"
         )
 

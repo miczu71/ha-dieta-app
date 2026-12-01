@@ -138,13 +138,7 @@ def build_context(store: Store, today: date | None = None, week: date | None = N
     """
     today = today or date.today()
     week_start = week or today
-    key = (store.data_version, today, week_start)
-    cached = store.cache.get("context")
-    if cached is not None and cached[0] == key:
-        return cached[1]  # type: ignore[no-any-return]
-    ctx = _build_context(store, today, week_start)
-    store.cache["context"] = (key, ctx)
-    return ctx
+    return store.memo("context", (today, week_start), lambda: _build_context(store, today, week_start))
 
 
 def _build_context(store: Store, today: date, week_start: date) -> Context:
