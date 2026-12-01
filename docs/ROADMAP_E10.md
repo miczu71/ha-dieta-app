@@ -8,7 +8,7 @@ Plan ogólny: `PLAN_E10.md`. Kroki wykonawcze: etap A `PLAN_E10_A.md`, E10a–E1
 | A | wydajność zakładek, stronicowanie Katalogu, wydanie 0.6.2 | zrobione: 0.6.2 (`389a346`), na żywo 2026-12-01 |
 | E10-0 | wywiad `grill-me`, `PLAN_E10_B.md` | zrobione 2026-12-01 |
 | E10a | migracja v13, „własne” per osoba i posiłek, planer | zrobione 2026-12-01 (`c2d1b5d`): 864 testy, verifier APPROVE, CI zielone |
-| E10b | formularz składników, własne posiłki i przekąski w Dziś, bilans | czeka |
+| E10b | formularz składników, własne posiłki i przekąski w Dziś, bilans | zrobione 2026-12-01 (`c2c2387`): 910 testów, verifier APPROVE po 1 REJECT, CI zielone |
 | E10c | szablony „Moje posiłki” | czeka |
 | E10d | opis tekstem przez LLM, wydanie 0.7.0 | czeka |
 
@@ -32,3 +32,14 @@ zamiast < 100 ms.
   z bieżącego `piece_g`.
 - `params_json` planu ma osobny klucz `own_slots`; „Cofnij” przywraca też ten zbiór.
 - Do sprawdzenia w przeglądzie końcowym: wygląd sekcji „Własne posiłki” w Profilach (tylko test HTTP).
+
+## Po E10b
+
+- Logika w `own_meals.py`, strona `wpis` (`web/dzis.py`, `wpis.html`); lookup wstrzykiwany (`default_filler`).
+- Pierwsze „Zapisz” składnika bez wartości w bazie pokazuje tylko podgląd, drugie zapisuje.
+- Poprawka dowolnego pola (też samej wagi sztuki) daje wierszowi słownika `manual`/`approved`; liczby
+  nietknięte zostają dokładne.
+- Do przeglądu końcowego: lookup (OFF co ≥6 s, LLM) działa w trakcie żądania i powtarza się przy każdym
+  wysłaniu, gdy nic nie znalazł; `seed.find` dopasowuje po frazie (nowa nazwa może trafić w inny składnik
+  z tabeli); `MAX_MACRO` nie jest sprawdzany dla sum wpisu; odstęp nad pierwszym nagłówkiem karty posiłków
+  (stary styl). Zrzuty Dziś i `wpis` (390 px) obejrzane — układ poprawny.
