@@ -23,7 +23,8 @@ from starlette.concurrency import run_in_threadpool
 from .. import nutrition, push, zepp
 from ..names import person_name, validate_name
 from ..pipeline import CrawlRunner, default_crawl_runner
-from ..plan_service import monday
+from ..plan_service import monday, plan_config
+from ..planner import SLOT_NAMES_PL, SLOTS
 from ..settings import Settings
 from ..store import PERSON_IDS, BodyRow, Profile, Store
 from ..targets import KCAL_MAX, KCAL_MIN, kcal_suggestion, person_targets
@@ -87,6 +88,13 @@ class Card:
     body_chart: str = ""
     history_chart: str = ""
     body_rows: list[tuple[str, BodyRow]] = field(default_factory=list)
+    own_slots: tuple[str, ...] = ()
+
+
+def enabled_slots(settings: Settings) -> list[str]:
+    """Sloty z udziałem > 0% w opcjach add-onu."""
+    pct = plan_config(settings).slot_pct
+    return [s for s in SLOTS if pct.get(s, 0) > 0]
 
 
 def _weekly(points: list[tuple[date, float]]) -> list[tuple[date, float]]:
@@ -102,6 +110,7 @@ def build_card(store: Store, settings: Settings, person_id: int) -> Card:
     weight = store.latest_weight(person_id)
     saved_name = store.person_names().get(person_id, "")
     card = Card(person_id, saved_name or settings.person_name(person_id), saved_name, profile, weight)
+    card.own_slots = store.own_slots(person_id)
     points = store.weights(person_id, 90)
     card.chart = weight_chart(points, nutrition.trend_7d(points))
     card.recent = list(reversed(points))[:5]
@@ -217,6 +226,7 @@ def create_app(
                 "version": version,
                 "error": error,
                 "goal_labels": GOAL_LABELS,
+                "own_slot_choices": [(s, SLOT_NAMES_PL[s]) for s in enabled_slots(settings)],
                 "pal_labels": PAL_LABELS,
                 "today": date.today().isoformat(),
                 "today_date": date.today(),
@@ -316,6 +326,14 @@ def create_app(
         if profile is None or not KCAL_MIN <= value <= KCAL_MAX:
             return _back("profil", up=2)
         store.save_profile(replace(profile, kcal_override=value))
+        return _back(up=2)
+
+    @app.post("/profile/{person_id}/wlasne")
+    async def save_own_slots(person_id: int, slot: list[str] = Form([])) -> Response:  # noqa: B008
+        _person(person_id)
+        if not set(slot) <= set(enabled_slots(settings)):
+            return _back("profil", up=2)
+        store.set_own_slots(person_id, slot)
         return _back(up=2)
 
     @app.post("/weight/{person_id}")

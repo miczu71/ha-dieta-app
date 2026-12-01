@@ -1,3 +1,4 @@
+import dataclasses
 import sqlite3
 from datetime import date
 from pathlib import Path
@@ -36,12 +37,12 @@ def test_migration_v5_to_v6_keeps_data_and_adds_meal_log(tmp_path: Path) -> None
     )
     conn.commit()
     conn.close()
-    assert len(_MIGRATIONS) == 12
+    assert len(_MIGRATIONS) == 13
 
     store = Store(path)
 
     check = sqlite3.connect(path)
-    assert check.execute("PRAGMA user_version").fetchone()[0] == 12
+    assert check.execute("PRAGMA user_version").fetchone()[0] == 13
     assert check.execute("SELECT COUNT(*) FROM meal_log").fetchone()[0] == 0
     assert check.execute("SELECT COUNT(*) FROM plan").fetchone()[0] == 1
     assert store.latest_weight(1) == 80.0
@@ -93,3 +94,35 @@ def test_check_constraints(tmp_path: Path) -> None:
         store.set_meal_log(_entry(status="bogus"))
     with pytest.raises(sqlite3.IntegrityError):
         store.set_meal_log(_entry(slot="brunch"))
+
+
+def _add_items(path: Path, slot: str) -> None:
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT OR IGNORE INTO ingredient (id, name) VALUES (1, 'jajko')")
+        conn.execute(
+            "INSERT INTO meal_log_item (day, person_id, slot, pos, ingredient_id, amount, unit, grams) "
+            "VALUES ('2026-11-23', 1, ?, 0, 1, 3, 'szt', 150)",
+            (slot,),
+        )
+
+
+def _item_slots(path: Path) -> list[str]:
+    with sqlite3.connect(path) as conn:
+        return [r[0] for r in conn.execute("SELECT slot FROM meal_log_item ORDER BY slot")]
+
+
+def test_overwrite_and_clear_drop_meal_log_items_of_that_row_only(tmp_path: Path) -> None:
+    path = tmp_path / "d.db"
+    store = Store(path)
+    day = date(2026, 11, 23)
+    entry = MealLogEntry(day, 1, "lunch", "substitute", None, "Jajka", None, 200.0, None, None, None)
+    store.set_meal_log(entry)
+    store.set_meal_log(dataclasses.replace(entry, slot="dinner"))
+    _add_items(path, "lunch")
+    _add_items(path, "dinner")
+
+    store.set_meal_log(dataclasses.replace(entry, title="Owsianka"))
+    assert _item_slots(path) == ["dinner"]
+
+    store.clear_meal_log(day, 1, "dinner")
+    assert _item_slots(path) == []

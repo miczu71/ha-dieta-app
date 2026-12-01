@@ -1,5 +1,7 @@
+import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urljoin
 
 from fastapi.testclient import TestClient
 
@@ -169,3 +171,38 @@ def test_history_section_only_with_measurements(tmp_path: Path) -> None:
     _store(tmp_path).add_body_measurements(1, [row])
     html = c.get("/").text
     assert "Historia pomiarów" in html and "<svg" in html
+
+
+def _checked_own(html: str, person_id: int) -> list[str]:
+    form = html.split(f'action="profile/{person_id}/wlasne"')[1].split("</form>")[0]
+    return re.findall(r'name="slot" value="(\w+)" checked', form)
+
+
+def test_own_slots_form_saves_without_profile(tmp_path: Path) -> None:
+    c = _client(tmp_path)
+    html = c.get("/").text
+    assert "Własne posiłki" in html
+    form = html.split('action="profile/1/wlasne"')[1].split("</form>")[0]
+    assert re.findall(r'name="slot" value="(\w+)"', form) == ["breakfast", "lunch", "dinner"]
+    assert _checked_own(html, 1) == []
+
+    r = c.post("/profile/1/wlasne", data={"slot": ["breakfast", "dinner"]})
+    assert r.status_code == 303
+    assert urljoin("http://x/profile/1/wlasne", r.headers["location"]) == "http://x/"
+    assert _store(tmp_path).own_slots(1) == ("breakfast", "dinner")
+    html = c.get("/").text
+    assert _checked_own(html, 1) == ["breakfast", "dinner"]
+    assert _checked_own(html, 2) == []
+
+    c.post("/profile/1/wlasne", data={})
+    assert _store(tmp_path).own_slots(1) == ()
+
+
+def test_own_slots_endpoint_rejects_disabled_or_unknown_slot(tmp_path: Path) -> None:
+    c = _client(tmp_path)
+    c.post("/profile/1/wlasne", data={"slot": ["lunch"]})
+    for bad in ("snack1", "brunch"):
+        r = c.post("/profile/1/wlasne", data={"slot": ["breakfast", bad]})
+        assert r.headers["location"] == "../../?error=profil", bad
+    assert _store(tmp_path).own_slots(1) == ("lunch",)
+    assert c.post("/profile/3/wlasne", data={"slot": ["lunch"]}).status_code == 404

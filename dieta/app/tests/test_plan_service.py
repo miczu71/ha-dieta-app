@@ -280,3 +280,101 @@ def test_plan_config_passes_cheaper_mode(tmp_path: Path) -> None:
     off = Settings(data_dir=tmp_path, log_level="info", dev=True)
     assert svc.plan_config(on).cheaper is True
     assert svc.plan_config(off).cheaper is False
+
+
+# --- sloty „własne” (E10a) ---
+
+
+def _own_setup(tmp_path: Path) -> tuple[Store, Settings]:
+    """Setup z zapasem polubionych śniadań, żeby wymiana śniadania miała z czego wybierać."""
+    store, settings, _ = _setup(tmp_path)
+    for i in range(2, 10):
+        store.upsert_recipe(
+            _recipe(f"breakfast{i}", f"breakfast {i}", 300.0 + 5 * i),
+            RecipeMeta("breakfast", 3, True, "rule"),
+        )
+    for c in svc.build_pool(store, settings).items:
+        store.set_flag(c.id, "liked", True)
+    return store, settings
+
+
+def _breakfast_portions(store: Store) -> list[tuple[float | None, float | None]]:
+    plan = store.plan(WEEK)
+    assert plan is not None
+    return [(m.p1_portions, m.p2_portions) for m in store.plan_meals(plan.id) if m.slot == "breakfast"]
+
+
+def _swap_breakfast(store: Store, settings: Settings) -> None:
+    plan = store.plan(WEEK)
+    assert plan is not None
+    session = next(s for s in store.plan_sessions(plan.id) if s.slot == "breakfast")
+    assert svc.swap_session(store, settings, WEEK, session.id, "liked").notice == (svc.NOTICE_SWAPPED)
+
+
+def test_build_targets_reads_own_slots(tmp_path: Path) -> None:
+    store, settings, _ = _setup(tmp_path)
+    store.set_own_slots(2, ["breakfast"])
+    targets = svc.build_targets(store, settings)
+    assert targets.p1 is not None and targets.p1.own_slots == ()
+    assert targets.p2 is not None and targets.p2.own_slots == ("breakfast",)
+
+
+def test_enabling_own_slot_after_generation_does_not_affect_swaps_or_view(tmp_path: Path) -> None:
+    store, settings = _own_setup(tmp_path)
+    svc.generate(store, settings, WEEK, seed=1)
+    before = svc.view(store, settings, WEEK)
+    store.set_own_slots(1, ["breakfast"])
+    assert svc.view(store, settings, WEEK) == before
+    _swap_breakfast(store, settings)
+    assert all(p1 is not None for p1, _ in _breakfast_portions(store))
+
+
+def test_disabling_own_slot_after_generation_does_not_affect_swaps_or_view(tmp_path: Path) -> None:
+    store, settings = _own_setup(tmp_path)
+    store.set_own_slots(1, ["breakfast"])
+    svc.generate(store, settings, WEEK, seed=1)
+    before = svc.view(store, settings, WEEK)
+    store.set_own_slots(1, [])
+    assert svc.view(store, settings, WEEK) == before
+    _swap_breakfast(store, settings)
+    assert _breakfast_portions(store)
+    assert all(p1 is None and p2 is not None for p1, p2 in _breakfast_portions(store))
+
+
+def test_own_slot_setting_of_person_without_profile_is_frozen_too(tmp_path: Path) -> None:
+    store, settings, _ = _setup(tmp_path, people=(1,))
+    store.set_own_slots(2, ["breakfast"])
+    svc.generate(store, settings, WEEK, seed=1)
+    store.save_profile(_profile(2))
+    store.add_weight(2, date(2026, 11, 1), 70.0)
+    store.set_own_slots(2, [])
+    monday = svc.view(store, settings, WEEK).days[0]
+    p1, p2 = monday.people
+    assert p1 is not None and p2 is not None
+    assert p2.target < p1.target  # te same profile, ale bez udziału śniadania
+
+
+def test_old_plan_without_frozen_set_ignores_profile(tmp_path: Path) -> None:
+    store, settings = _own_setup(tmp_path)
+    svc.generate(store, settings, WEEK, seed=1)
+    plan = store.plan(WEEK)
+    assert plan is not None
+    store.update_plan_params(plan.id, plan.seed, "{}")
+    before = svc.view(store, settings, WEEK)
+    store.set_own_slots(1, ["breakfast"])
+    assert svc.view(store, settings, WEEK) == before
+    _swap_breakfast(store, settings)
+    assert all(p1 is not None for p1, _ in _breakfast_portions(store))
+
+
+def test_undo_after_regeneration_restores_frozen_set(tmp_path: Path) -> None:
+    store, settings = _own_setup(tmp_path)
+    svc.generate(store, settings, WEEK, seed=1)
+    before = svc.view(store, settings, WEEK)
+    store.set_own_slots(1, ["breakfast"])
+    svc.generate(store, settings, WEEK, seed=1)
+    assert svc.undo(store, WEEK).notice == svc.NOTICE_UNDONE
+    after = svc.view(store, settings, WEEK)
+    assert [d.people for d in after.days] == [d.people for d in before.days]
+    _swap_breakfast(store, settings)
+    assert all(p1 is not None for p1, _ in _breakfast_portions(store))

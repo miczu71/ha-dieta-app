@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from dieta.store import Profile, Store
+from dieta.store import _MIGRATIONS, Profile, Store
 
 
 def _profile(person_id: int = 1, **overrides: object) -> Profile:
@@ -105,7 +105,7 @@ def test_migration_from_empty_file_sets_user_version(tmp_path: Path) -> None:
     assert not path.exists()
     Store(path)
     with sqlite3.connect(path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 12
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 13
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"profile", "weight"} <= tables
 
@@ -120,7 +120,7 @@ def test_reopen_keeps_data_and_does_not_remigrate(tmp_path: Path) -> None:
     assert second.profile(1) == _profile()
     assert second.latest_weight(1) == 82.2
     with sqlite3.connect(path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 12
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 13
 
 
 def test_creates_missing_parent_directories(tmp_path: Path) -> None:
@@ -141,3 +141,53 @@ def test_invalid_person_id_raises_value_error(tmp_path: Path) -> None:
         store.weights(0)
     with pytest.raises(ValueError):
         store.latest_weight(3)
+
+
+OWN_TABLES = {"own_slot", "snack", "snack_item", "meal_log_item", "own_meal", "own_meal_item"}
+
+
+def test_migration_v12_to_v13_keeps_data_adds_tables_and_backs_up(tmp_path: Path) -> None:
+    path = tmp_path / "v12.db"
+    conn = sqlite3.connect(path)
+    for version, script in enumerate(_MIGRATIONS[:12], start=1):
+        conn.executescript(f"BEGIN;{script}PRAGMA user_version = {version};COMMIT;")
+    conn.execute("INSERT INTO weight (person_id, day, kg) VALUES (1, '2026-11-01', 80)")
+    conn.execute(
+        "INSERT INTO meal_log (day, person_id, slot, status, recipe_id, title, kcal, updated_at) "
+        "VALUES ('2026-11-01', 1, 'lunch', 'eaten', 7, 'Zupa', 400, 'x')"
+    )
+    conn.commit()
+    conn.close()
+
+    store = Store(path)
+
+    with sqlite3.connect(path) as check:
+        assert check.execute("PRAGMA user_version").fetchone()[0] == 13
+        tables = {row[0] for row in check.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert OWN_TABLES <= tables
+    assert store.latest_weight(1) == 80.0
+    assert [e.title for e in store.meal_log(date(2026, 11, 1), date(2026, 11, 1))] == ["Zupa"]
+    assert store.own_slots(1) == ()
+    with sqlite3.connect(path.with_name(path.name + ".pre-v13")) as old:
+        assert old.execute("PRAGMA user_version").fetchone()[0] == 12
+
+
+def test_own_slots_roundtrip_per_person(tmp_path: Path) -> None:
+    store = Store(tmp_path / "dieta.sqlite")
+    store.set_own_slots(1, ["breakfast", "snack1", "breakfast"])
+    assert store.own_slots(1) == ("breakfast", "snack1")
+    assert store.own_slots(2) == ()
+    store.set_own_slots(1, ["dinner"])
+    assert store.own_slots(1) == ("dinner",)
+    store.set_own_slots(1, [])
+    assert store.own_slots(1) == ()
+
+
+def test_own_slots_invalid_input_keeps_previous_value(tmp_path: Path) -> None:
+    store = Store(tmp_path / "dieta.sqlite")
+    store.set_own_slots(1, ["breakfast"])
+    with pytest.raises(sqlite3.IntegrityError):
+        store.set_own_slots(1, ["lunch", "brunch"])
+    assert store.own_slots(1) == ("breakfast",)
+    with pytest.raises(ValueError):
+        store.set_own_slots(3, ["lunch"])

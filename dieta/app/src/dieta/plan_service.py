@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import random
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date, timedelta
 
 from . import planner
@@ -235,7 +235,9 @@ def _person_target(store: Store, settings: Settings, person_id: int) -> planner.
     t = person_targets(store, settings, person_id)
     if t is None:
         return None
-    return planner.PersonTarget(float(t.kcal), float(t.protein_g), float(t.fat_g), float(t.carb_g))
+    return planner.PersonTarget(
+        float(t.kcal), float(t.protein_g), float(t.fat_g), float(t.carb_g), store.own_slots(person_id)
+    )
 
 
 def build_targets(store: Store, settings: Settings) -> planner.Targets:
@@ -263,8 +265,33 @@ def plan_config(settings: Settings) -> planner.PlanConfig:
     )
 
 
-def _params_json(config: planner.PlanConfig, targets: planner.Targets) -> str:
-    return json.dumps({"config": asdict(config), "targets": asdict(targets)}, sort_keys=True)
+OwnSlots = list[list[str]]  # sloty „własne” osoby 1 i 2
+
+
+def _params_json(config: planner.PlanConfig, targets: planner.Targets, own: OwnSlots) -> str:
+    return json.dumps(
+        {"config": asdict(config), "targets": asdict(targets), "own_slots": own}, sort_keys=True
+    )
+
+
+def _profile_own_slots(store: Store) -> OwnSlots:
+    return [list(store.own_slots(pid)) for pid in PERSON_IDS]
+
+
+def _frozen_own_slots(plan: PlanRow) -> OwnSlots:
+    """Zbiór z chwili generacji planu; plany sprzed E10 nie mają klucza → pusty."""
+    own: OwnSlots = json.loads(plan.params_json).get("own_slots", [[], []])
+    return own
+
+
+def _plan_targets(store: Store, settings: Settings, plan: PlanRow) -> planner.Targets:
+    """Aktualne cele, ale sloty „własne” z planu, nie z profilu (zmiana działa od następnej generacji)."""
+    now = build_targets(store, settings)
+    own1, own2 = _frozen_own_slots(plan)
+    return planner.Targets(
+        None if now.p1 is None else replace(now.p1, own_slots=tuple(own1)),
+        None if now.p2 is None else replace(now.p2, own_slots=tuple(own2)),
+    )
 
 
 def _to_result(store: Store, plan_id: int) -> planner.PlanResult:
@@ -296,6 +323,7 @@ def _snapshot(store: Store, plan: PlanRow) -> str:
     index = {s.id: i for i, s in enumerate(sessions)}
     data = {
         "status": plan.status,
+        "own_slots": _frozen_own_slots(plan),
         "sessions": [
             {"slot": s.slot, "recipe_id": s.recipe_id, "start_day": s.start_day, "days": s.days}
             for s in sessions
@@ -338,12 +366,13 @@ def generate(
     pool = build_pool(store, settings)
     result = planner.generate(pool.items, targets, config, history(store, week_start), seed, week_start)
     sessions, meals = _contents(result)
+    params = _params_json(config, targets, _profile_own_slots(store))
     if plan is None:
-        store.save_plan(week_start, "draft", seed, _params_json(config, targets), sessions, meals)
+        store.save_plan(week_start, "draft", seed, params, sessions, meals)
     else:
         store.save_undo(plan.id, _snapshot(store, plan))
         store.replace_plan_contents(plan.id, sessions, meals)
-        store.update_plan_params(plan.id, seed, _params_json(config, targets))
+        store.update_plan_params(plan.id, seed, params)
         if plan.status == "approved":
             store.set_plan_status(plan.id, "draft")
     return Outcome(NOTICE_GENERATED, result.warnings)
@@ -372,7 +401,7 @@ SwapOp = Callable[
 
 
 def _apply(store: Store, settings: Settings, plan: PlanRow, op: SwapOp) -> Outcome:
-    targets = build_targets(store, settings)
+    targets = _plan_targets(store, settings, plan)
     if targets.p1 is None and targets.p2 is None:
         return Outcome(NOTICE_NO_PROFILES)
     current = _to_result(store, plan.id)
@@ -441,6 +470,10 @@ def undo(store: Store, week_start: date) -> Outcome:
         [NewPlanSession(**s) for s in data["sessions"]],
         [NewPlanMeal(**m) for m in data["meals"]],
     )
+    own = data.get("own_slots", [[], []])
+    if own != _frozen_own_slots(plan):  # cofnięcie regeneracji przywraca też jej zbiór „własnych”
+        params = {**json.loads(plan.params_json), "own_slots": own}
+        store.update_plan_params(plan.id, plan.seed, json.dumps(params, sort_keys=True))
     if data["status"] != plan.status:
         store.set_plan_status(plan.id, data["status"])
     return Outcome(NOTICE_UNDONE)
@@ -448,7 +481,7 @@ def undo(store: Store, week_start: date) -> Outcome:
 
 def view(store: Store, settings: Settings, week_start: date) -> PlanView:
     plan = store.plan(week_start)
-    targets = build_targets(store, settings)
+    targets = build_targets(store, settings) if plan is None else _plan_targets(store, settings, plan)
     labels = (person_name(store, settings, PERSON_IDS[0]), person_name(store, settings, PERSON_IDS[1]))
     has_target = (targets.p1 is not None, targets.p2 is not None)
     prev_week = week_start - timedelta(days=planner.WEEK_DAYS)

@@ -288,9 +288,63 @@ _MIGRATIONS: list[str] = [
         PRIMARY KEY (person_id, ts, source)
     );
     """,
+    # v13 (E10a): sloty „własne” w profilu, przekąski, składniki wpisów i szablony; same nowe tabele.
+    """
+    CREATE TABLE own_slot (
+        person_id INTEGER NOT NULL CHECK(person_id IN (1,2)),
+        slot TEXT NOT NULL CHECK(slot IN ('breakfast','lunch','dinner','snack1','snack2')),
+        PRIMARY KEY (person_id, slot)
+    );
+    CREATE TABLE snack (
+        id INTEGER PRIMARY KEY,
+        day TEXT NOT NULL,
+        person_id INTEGER NOT NULL CHECK(person_id IN (1,2)),
+        title TEXT NOT NULL,
+        kcal REAL NOT NULL DEFAULT 0,
+        protein REAL,
+        fat REAL,
+        carbs REAL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE TABLE snack_item (
+        snack_id INTEGER NOT NULL REFERENCES snack(id) ON DELETE CASCADE,
+        pos INTEGER NOT NULL,
+        ingredient_id INTEGER NOT NULL REFERENCES ingredient(id),
+        amount REAL NOT NULL,
+        unit TEXT NOT NULL CHECK(unit IN ('g','szt')),
+        grams REAL NOT NULL,
+        PRIMARY KEY (snack_id, pos)
+    );
+    CREATE TABLE meal_log_item (
+        day TEXT NOT NULL,
+        person_id INTEGER NOT NULL CHECK(person_id IN (1,2)),
+        slot TEXT NOT NULL CHECK(slot IN ('breakfast','lunch','dinner','snack1','snack2')),
+        pos INTEGER NOT NULL,
+        ingredient_id INTEGER NOT NULL REFERENCES ingredient(id),
+        amount REAL NOT NULL,
+        unit TEXT NOT NULL CHECK(unit IN ('g','szt')),
+        grams REAL NOT NULL,
+        PRIMARY KEY (day, person_id, slot, pos)
+    );
+    CREATE TABLE own_meal (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        slot TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE TABLE own_meal_item (
+        own_meal_id INTEGER NOT NULL REFERENCES own_meal(id) ON DELETE CASCADE,
+        pos INTEGER NOT NULL,
+        ingredient_id INTEGER NOT NULL REFERENCES ingredient(id),
+        amount REAL NOT NULL,
+        unit TEXT NOT NULL CHECK(unit IN ('g','szt')),
+        PRIMARY KEY (own_meal_id, pos)
+    );
+    """,
 ]
-# migracje v8 (Frisco), v9 (Biedronka), v10 (nazwy), v11 (data ur.), v12 (Zepp): kopia bazy przed startem
-BACKUP_BEFORE_VERSIONS = (8, 9, 10, 11, 12)
+# migracje v8 (Frisco), v9 (Biedronka), v10 (nazwy), v11 (data ur.), v12 (Zepp), v13 (własne posiłki):
+# kopia bazy przed startem
+BACKUP_BEFORE_VERSIONS = (8, 9, 10, 11, 12, 13)
 
 
 @dataclass(frozen=True)
@@ -633,6 +687,24 @@ class Store:
                     " ON CONFLICT(person_id) DO UPDATE SET name = excluded.name",
                     (person_id, name),
                 )
+
+    def own_slots(self, person_id: int) -> tuple[str, ...]:
+        """Sloty, w których osoba je własne rzeczy (planer ich dla niej nie planuje)."""
+        _check_person(person_id)
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT slot FROM own_slot WHERE person_id = ? ORDER BY slot", (person_id,)
+            ).fetchall()
+        return tuple(str(r[0]) for r in rows)
+
+    def set_own_slots(self, person_id: int, slots: Iterable[str]) -> None:
+        """Podmienia cały zbiór; nieznany slot → ``sqlite3.IntegrityError`` i nic się nie zmienia."""
+        _check_person(person_id)
+        with closing(self._connect()) as conn, conn:
+            conn.execute("DELETE FROM own_slot WHERE person_id = ?", (person_id,))
+            conn.executemany(
+                "INSERT INTO own_slot (person_id, slot) VALUES (?, ?)", [(person_id, s) for s in set(slots)]
+            )
 
     def profile(self, person_id: int) -> Profile | None:
         _check_person(person_id)
@@ -1758,9 +1830,10 @@ class Store:
         return history
 
     def set_meal_log(self, entry: MealLogEntry) -> None:
-        """Zapis odhaczenia; ten sam (dzień, osoba, slot) nadpisuje poprzedni stan."""
+        """Zapis odhaczenia; ten sam (dzień, osoba, slot) nadpisuje poprzedni stan (i kasuje składniki)."""
         _check_person(entry.person_id)
         with closing(self._connect()) as conn, conn:
+            self._delete_meal_log_items(conn, entry.day, entry.person_id, entry.slot)
             conn.execute(
                 "INSERT OR REPLACE INTO meal_log (day, person_id, slot, status, recipe_id, title, portions, "
                 "kcal, protein, fat, carbs, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -1780,8 +1853,17 @@ class Store:
                 ),
             )
 
+    @staticmethod
+    def _delete_meal_log_items(conn: sqlite3.Connection, day: date, person_id: int, slot: str) -> None:
+        """Składniki żyją tylko razem z wierszem ``meal_log``; każdy jego zapis i usunięcie woła to."""
+        conn.execute(
+            "DELETE FROM meal_log_item WHERE day = ? AND person_id = ? AND slot = ?",
+            (day.isoformat(), person_id, slot),
+        )
+
     def clear_meal_log(self, day: date, person_id: int, slot: str) -> None:
         with closing(self._connect()) as conn, conn:
+            self._delete_meal_log_items(conn, day, person_id, slot)
             conn.execute(
                 "DELETE FROM meal_log WHERE day = ? AND person_id = ? AND slot = ?",
                 (day.isoformat(), person_id, slot),

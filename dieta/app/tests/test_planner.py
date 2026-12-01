@@ -7,6 +7,7 @@ import pytest
 
 from dieta.planner import (
     Candidate,
+    Meal,
     PersonTarget,
     PlanConfig,
     PlanResult,
@@ -320,3 +321,58 @@ def test_cheaper_swap_uses_home_bonus() -> None:
         assert s.sessions[0].recipe_id == 9002
         d = swap_day(plan, pool, TARGETS, cfg, {}, seed, WEEK, "lunch", 1, "random")
         assert next(m for m in d.meals if m.day == 1).recipe_id == 9002
+
+
+# --- sloty „własne” (E10a) ---
+
+OWN_P1 = Targets(replace(T1, own_slots=("breakfast",)), T2)
+OWN_BOTH = Targets(replace(T1, own_slots=("breakfast",)), replace(T2, own_slots=("breakfast",)))
+
+
+def _breakfasts(plan: PlanResult) -> list[Meal]:
+    return [m for m in plan.meals if m.slot == "breakfast"]
+
+
+def test_own_slot_one_person_gets_no_portion_there() -> None:
+    plan = _gen(targets=OWN_P1)
+    assert _breakfasts(plan)
+    assert all(m.p1_portions is None and m.p2_portions is not None for m in _breakfasts(plan))
+    assert all(m.p1_portions is not None for m in plan.meals if m.slot != "breakfast")
+    for bal in evaluate(plan, POOL, OWN_P1, CFG):
+        assert bal.p1 and bal.p2
+        assert bal.p1.target_kcal == pytest.approx(T1.kcal * 0.65)
+        assert bal.p2.target_kcal == pytest.approx(T2.kcal * 0.90)
+        assert bal.p1.within_tolerance and bal.p2.within_tolerance
+
+
+def test_own_slot_of_everyone_drops_the_slot_like_zero_pct() -> None:
+    plan = _gen(targets=OWN_BOTH)
+    zero = replace(CFG, slot_pct={**CFG.slot_pct, "breakfast": 0})
+    assert not _breakfasts(plan)
+    assert not [s for s in plan.sessions if s.slot == "breakfast"]
+    assert plan == _gen(config=zero)
+    for got, want in zip(
+        evaluate(plan, POOL, OWN_BOTH, CFG), evaluate(plan, POOL, TARGETS, zero), strict=True
+    ):
+        assert got == want
+
+
+def test_own_slot_of_only_person_with_target_drops_the_slot() -> None:
+    plan = _gen(targets=Targets(replace(T1, own_slots=("breakfast",)), None))
+    assert plan.meals and not _breakfasts(plan)
+    assert not plan.warnings
+
+
+def test_swaps_keep_own_slot_portion_empty() -> None:
+    plan = _gen(targets=OWN_P1)
+    swapped = 0
+    for seed in range(1, 6):
+        for s in [x for x in plan.sessions if x.slot == "breakfast"]:
+            new = swap_session(plan, POOL, OWN_P1, CFG, {}, seed, WEEK, s.slot, s.start_day)
+            swapped += new.sessions != plan.sessions
+            assert all(m.p1_portions is None for m in _breakfasts(new))
+        for m in _breakfasts(plan):
+            new = swap_day(plan, POOL, OWN_P1, CFG, {}, seed, WEEK, m.slot, m.day)
+            swapped += new.meals != plan.meals
+            assert all(x.p1_portions is None for x in _breakfasts(new))
+    assert swapped

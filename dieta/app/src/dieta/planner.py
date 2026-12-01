@@ -21,6 +21,8 @@ Decyzje interpretacyjne (tam, gdzie PLAN_E4 jest niejednoznaczny, wybrane prosts
 * Wymiana (losowa i ♥): kcal na porcję w ±15% starego przepisu; losowa tylko ze znajomych, ♥ tylko
   z polubionych (bez wymogu znajomości). Brak kandydata => plan bez zmian + komunikat w ``warnings``.
   ``warnings`` z ``swap_*`` zawierają tylko nowe komunikaty tej operacji.
+* Slot „własny” (``PersonTarget.own_slots``): osoba nie dostaje w nim porcji, a jego udział nie wchodzi
+  w jej cel dnia. Slot własny dla wszystkich osób z celem wypada jak slot z udziałem 0%.
 """
 
 from __future__ import annotations
@@ -91,6 +93,7 @@ class PersonTarget:
     protein: float
     fat: float
     carbs: float
+    own_slots: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -187,8 +190,13 @@ def _ctx(
     return _Ctx(tuple(pool), {c.id: c for c in pool}, targets, config, history, week_start)
 
 
-def _enabled_slots(config: PlanConfig) -> list[str]:
-    return [s for s in SLOTS if config.slot_pct.get(s, 0) > 0]
+def _enabled_slots(config: PlanConfig, targets: Targets) -> list[str]:
+    people = [t for t in (targets.p1, targets.p2) if t is not None and t.kcal > 0]
+    return [
+        s
+        for s in SLOTS
+        if config.slot_pct.get(s, 0) > 0 and not (people and all(s in t.own_slots for t in people))
+    ]
 
 
 def _storage(c: Candidate) -> int:
@@ -208,7 +216,7 @@ def _fit(ctx: _Ctx, cand: Candidate, slot: str) -> _Fit | None:
     errs: list[float] = []
     raws: list[float] = []
     for t in (ctx.targets.p1, ctx.targets.p2):
-        if t is None or t.kcal <= 0:
+        if t is None or t.kcal <= 0 or slot in t.own_slots:
             ports.append(None)
             continue
         want = t.kcal * pct / 100
@@ -443,7 +451,7 @@ def generate(
     used: set[int] = set()
     main_counts: Counter[str] = Counter()
     blocks: list[_Block] = []
-    for slot in _enabled_slots(config):
+    for slot in _enabled_slots(config, targets):
         blocks.extend(_plan_slot(ctx, slot, used, main_counts, rng, warnings))
     blocks = _apply_discovery(ctx, blocks, used, rng, warnings)
     return _assemble(ctx, blocks, warnings)
@@ -456,7 +464,7 @@ def evaluate(
     config: PlanConfig,
 ) -> tuple[DayBalance, ...]:
     by_id = {c.id: c for c in pool}
-    covered = sum(config.slot_pct.get(s, 0) for s in _enabled_slots(config)) / 100
+    enabled = _enabled_slots(config, targets)
     out: list[DayBalance] = []
     for day in range(WEEK_DAYS):
         sums = {1: [0.0] * 4, 2: [0.0] * 4}
@@ -476,7 +484,7 @@ def evaluate(
             if t is None:
                 people.append(None)
                 continue
-            tk = t.kcal * covered
+            tk = t.kcal * (sum(config.slot_pct.get(s, 0) for s in enabled if s not in t.own_slots) / 100)
             kcal = sums[i][0]
             ok = tk <= 0 or abs(kcal - tk) / tk <= DAY_TOLERANCE
             people.append(PersonDay(kcal, sums[i][1], sums[i][2], sums[i][3], tk, ok))
