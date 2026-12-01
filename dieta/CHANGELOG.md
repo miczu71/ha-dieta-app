@@ -1,5 +1,10 @@
 # Dziennik zmian
 
+## 0.6.2 — szybsze zakładki
+
+- Zakładki otwierają się dużo szybciej: licznik „do decyzji” w menu i statystyki zakupów nie przeliczają całej bazy przy każdym wejściu.
+- Katalog pokazuje po 50 przepisów na stronę („Poprzednie” / „Następne”), z zachowaniem filtrów.
+
 ## 0.6.1 — domknięcie: kcal, waga, Zepp, odporność
 
 - Propozycja kcal liczona od celu automatycznego, więc po „Zastosuj” nie kumuluje się przy tym samym trendzie.

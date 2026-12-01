@@ -117,9 +117,7 @@ def map_catalog(
     status_of: dict[str, CatalogMatchStatus] = {"tak": "ai", "nie": "excluded", "watpliwe": "pending"}
     for start in range(0, len(loose), BATCH_SIZE):
         batch = loose[start : start + BATCH_SIZE]
-        reply = ask(
-            [f"{prompt_safe(item.name)} || {prompt_safe(ingredient)}" for item, ingredient in batch]
-        )
+        reply = ask([f"{prompt_safe(item.name)} || {prompt_safe(ingredient)}" for item, ingredient in batch])
         verdicts = _parse_verdicts(reply, len(batch))
         for offset, (item, ingredient) in enumerate(batch):
             verdict = verdicts.get(offset)
