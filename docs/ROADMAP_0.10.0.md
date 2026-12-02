@@ -129,4 +129,24 @@ Sonda E14a tylko odczyt.
   przemian z kolekcjami/kategoriami; verifier APPROVE, jego znalezisko (wygasłe `crawl_skip` na końcu listy)
   naprawione z testem; 1402 testy, ruff i mypy czyste. Do raportu wydania: do 30 dodatkowych zapytań search na
   przebieg (poza limitem pobrań); proporcja przybliżona przy nakładaniu list.
-- Następne: wydanie 0.10.0.
+- 2026-12-02: wydanie 0.10.0 w toku. `simplify` ZROBIONE (`4350c10`, verifier APPROVE, 1404 testy). Recenzje na
+  `v0.9.0..4350c10` ZROBIONE: `code-review high`, silent-failure-hunter, pr-test-analyzer (brak luk blokujących),
+  security (brak znalezisk). Poprawek jeszcze nie ma.
+
+  **Do poprawy przed release (z testami):**
+  1. `sources/cookidoo.py` `_targeted`: błędy search dobijają do `MAX_FAILURES` klienta → `CookidooAbort` kasuje
+     cały import. Po pierwszym nieudanym zapytaniu celowanym przestać pytać (zachować to, co zebrane), błąd w
+     `errors` z dopiskiem „wyszukiwanie po składnikach”; `CookidooLoginBlocked` leci dalej.
+  2. `is_kids` (`store.py` ok. 530): „dla dzieci/malucha” w tagach łapie zwykłe dania (Respo: tag „Dla dzieci”).
+     W tagach tylko BLW/niemowlęta, szersze frazy tylko w tytule; policzyć trafienia na bazie produkcyjnej.
+  3. `own_meals.py` `_kept_title`: po „Wczytaj” innego szablonu / podmianie składników zostaje stara nazwa.
+     Nazwa wczytanego szablonu ma pierwszeństwo; stary tytuł tylko gdy zestaw składników niezmieniony
+     (lub częściowo wspólny).
+  4. Tanie: `cookidoo_add` — zdjąć `dismissed` i zmapować składniki (`map_recipe_ingredients(store, None)`);
+     `except LookupError` w `own_meals.py` ok. 642 zawęzić (własny wyjątek, `_nutrition_writes` przed `try`);
+     `_with_cookidoo` logować błędy (bez treści obcych wyjątków); test „dodany przepis → `build_pool`”.
+
+  Do raportu wydania (bez poprawki): pierwsze „Cofnij” planu sprzed 0.10.0 ze starą migawką cofa też tamtą
+  zmianę, komunikat o tym nie mówi; przebudowa blokad Cookidoo (pusher poza blokadą), flaga „tytuł własny”,
+  scalenie cache — świadomie pominięte w `simplify`.
+- Następne: poprawki z recenzji → `release` 0.10.0 → na żywo → zamknięcie ROADMAP.
