@@ -83,3 +83,25 @@ C0: **W TOKU 2026-12-02** — sonda gotowa (`~/dev/dieta-spike/scripts/c0_cookid
 Wersja biblioteki: **0.18.4**. 0.19.0 wymaga `firebase-messaging~=0.4`, które nie rozwiązuje się przy
 `pip --only-binary=:all:` dla musl/py3.12 (Dockerfile); 0.18.4 ma same koła i potrzebne metody.
 Pole wyników wyszukiwania to `recipes` (nie `hits`, jak w starej sondzie E0).
+
+## C0 — wynik: BRAMKA ZALICZONA (2026-12-02)
+Sonda `~/dev/dieta-spike/scripts/c0_cookidoo.py` (0.18.4, tylko odczyt), próbka `~/dev/dieta-spike/data/c0_cookidoo.json` (24 przepisy).
+- Lokalizacja: `get_localization_options(country="pl", language="pl")` (nie `pl-PL`). Status subskrypcji czytelny.
+- Login hasłem, token w nowej sesji i `refresh()` działają. **`refresh()` zmienia refresh_token** → zapisywać po każdym
+  odświeżeniu (`on_auth_data_update`). Złe hasło daje `CookidooAuthException` „redirected off the authentication host”
+  → po błędzie logowania nie ponawiać w pętli (do następnej doby albo zmiany opcji).
+- Wyszukiwanie (`languages="pl"`, wyniki w `.recipes`): 8 zapytań, 152 unikalne. Zwraca 20 mimo `page_size=10`,
+  `total`=20; **stronicowanie (`page`) niesprawdzone** — sprawdzić w C1.
+- Kolekcje zarządzane i własne czytelne.
+- Szczegóły: kcal 24/24, porcje 24/24, składniki 24/24. `nutrition_groups[].recipe_nutritions[]`: `quantity`+`unit_notation`
+  = 1 „porcję”/„sztukę”/„kawałek” (wartości na jednostkę, `serving_size` = liczba jednostek) albo 100 „g”
+  (1/24; wtedy `kcal=None`, tylko `kcal_100g`). Typy: `kcal`, `protein`, `fat`, `carb2`.
+- Składniki: `{id, name, description}`; `name` w dopełniaczu, czasem z dopiskiem po przecinku („…, bez skóry”),
+  `description` = ilość („600 g”, „0.5 łyżeczki”, „100 - 120 g”, „1”, "").
+- Kategorie PL, np. „Śniadanie”, „Zupy”, „Dania główne - …”, „Przystawki i sałatki”, „Przekąski”, „Desery i słodycze”.
+- Konto może mieć własne dodatkowe pozycje listy — w C3 ruszać wyłącznie id z `cookidoo_push`.
+
+## Uwagi do planu C1 (z czytania kodu)
+- Kontrakt `RecipeSource` zakłada `fetch: str -> str` (HTTP). Cookidoo potrzebuje własnego klienta: źródło daje własne
+  `fetch(url)` (JSON szczegółów), `pipeline.run_catalog` używa go zamiast wspólnego i bierze limit `cookidoo_daily_limit`.
+- Kolejność URL-i: kolekcje własne, potem na przemian zarządzane i wyszukiwanie; odstęp ≥1 s między zapytaniami.
