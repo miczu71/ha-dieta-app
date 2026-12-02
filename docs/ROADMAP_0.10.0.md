@@ -125,4 +125,8 @@ Sonda E14a tylko odczyt.
   wyszukiwanie nowym klientem (odstęp 1 s nie działa między żądaniami); nieudane ręczne pobranie liczy się w
   `cookidoo_fail:*`; brak testu end-to-end „dodany → pula planera” i payloadu XSS w `q`; żywe Cookidoo i CSS
   sprawdzić przy wydaniu (390 px sprawdzone tylko na fałszywym kliencie).
-- Następne: E14c → wydanie 0.10.0.
+- 2026-12-02: **E14c ZROBIONE** (`31e544b`): `store.top_ingredients`, celowane wyszukiwanie (`ratings="4,5"`) na
+  przemian z kolekcjami/kategoriami; verifier APPROVE, jego znalezisko (wygasłe `crawl_skip` na końcu listy)
+  naprawione z testem; 1402 testy, ruff i mypy czyste. Do raportu wydania: do 30 dodatkowych zapytań search na
+  przebieg (poza limitem pobrań); proporcja przybliżona przy nakładaniu list.
+- Następne: wydanie 0.10.0.
