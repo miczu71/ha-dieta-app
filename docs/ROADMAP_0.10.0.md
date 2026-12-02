@@ -104,4 +104,10 @@ Sonda E14a tylko odczyt.
   generowanie tygodnia 2,45 s. Pamięć puli (pkt 3 planu) niepotrzebna — nie dodana. GET `/plan` na żywo 0.9.0:
   mediana 15,2 s (`~/dev/dieta-spike/scripts/time_tabs.py`, uruchamiany w kontenerze przez stdin).
   Z verifiera, nieblokujące: pamięć odczytów nie widzi zapisów spoza procesu serwera (jak `data_version`).
-- Następne: E12a → E12b → E12c → E10-fix → E14b → E14c → wydanie 0.10.0.
+- 2026-12-02: **E12a ZROBIONE** (`7d1d319`): `DISPLAY_SLOTS`; verifier APPROVE, 1333 testy. Do wiadomości:
+  `cookidoo_push.py:62` sortuje sesje alfabetycznie po slocie (nie ruszane).
+- 2026-12-02: **E12b ZROBIONE** (`9f47c55`): migawka w `approve`, fallback bez migawki, komunikat „Cofnięto
+  zatwierdzenie.”, `submit(push=False)`; verifier APPROVE, 1340 testów, ruff i mypy czyste. Niewypchnięte.
+  Do raportu wydania: Zatwierdź→Wymień→Cofnij cofa najpierw wymianę, drugi Cofnij zatwierdzenie (jednokrokowe
+  Cofnij); plan sprzed 0.10.0 ze starą migawką szkicu: pierwszy Cofnij cofa też tamtą zmianę (jak w 0.9.0).
+- Następne: E12c → E10-fix → E14b → E14c → wydanie 0.10.0.
