@@ -275,3 +275,34 @@ def test_shopping_state_set_clear_and_isolated_by_week(tmp_path: Path) -> None:
     assert store.shopping_states("2026-11-30") == {"sent": {7}}
     with pytest.raises(sqlite3.IntegrityError):
         store.set_shopping_state("2026-11-23", 1, "bogus")
+
+
+def test_top_ingredients(tmp_path: Path) -> None:
+    store = Store(tmp_path / "d.db")
+
+    def bought(code: str, ingredient: str | None, status: str, *ago: int) -> Purchase:
+        days = tuple(TODAY - timedelta(days=d) for d in ago)
+        store.set_mapping(code, status, ingredient, None, code)  # type: ignore[arg-type]
+        return replace(_buy(code, code), dates=days, purchases=len(days))
+
+    store.replace_purchases(
+        [
+            bought("n:1", "składnik c", "approved", 0, 29, 30, 90),  # 30 dni temu to już poza oknem
+            bought("n:2", "składnik b", "rule", 1, 2),
+            bought("n:3", "składnik a", "seed", 3),
+            bought("n:4", "składnik a", "ai", 4, 5),  # dwa produkty jednego składnika
+            bought("n:5", "składnik d", "excluded", 1, 2, 3, 4, 5),
+            bought("n:6", "składnik e", "pending", 1, 2, 3, 4, 5),
+            bought("n:7", None, "excluded", 1),
+            bought("n:8", "składnik f", "approved", 45),
+            replace(_buy("n:9", "bez mapowania"), dates=(TODAY,)),
+        ]
+    )
+    assert store.top_ingredients(today=TODAY) == ["składnik a", "składnik b", "składnik c"]
+    assert store.top_ingredients(today=TODAY, n=2) == ["składnik a", "składnik b"]
+    assert store.top_ingredients(today=TODAY, days=100) == [
+        "składnik c",
+        "składnik a",
+        "składnik b",
+        "składnik f",
+    ]

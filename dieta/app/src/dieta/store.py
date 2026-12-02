@@ -1409,6 +1409,25 @@ class Store:
         """Kolejka zatwierdzania: wiersze ze statusem pending, których produkt jest w snapshocie."""
         return [r for r in self.mappings() if r.status == "pending" and r.name is not None]
 
+    def top_ingredients(self, *, today: date, days: int = 30, n: int = 10) -> list[str]:
+        """Najczęściej kupowane składniki: daty zakupu z ostatnich ``days`` dni, suma po produktach.
+
+        Mapowania wykluczone i niezatwierdzone (pending) się nie liczą.
+        """
+        since = today - timedelta(days=days)
+        ingredient_of = {
+            m.code: m.ingredient
+            for m in self.mappings()
+            if m.ingredient and m.status not in ("excluded", "pending")
+        }
+        counts: dict[str, int] = {}
+        for purchase in self.purchases():
+            name = ingredient_of.get(purchase.code)
+            recent = sum(day > since for day in purchase.dates)
+            if name and recent:
+                counts[name] = counts.get(name, 0) + recent
+        return sorted(counts, key=lambda name: (-counts[name], name))[:n]
+
     def _source_of(self, code: str) -> str:
         with closing(self._connect()) as conn:
             row = conn.execute("SELECT source_name FROM mapping WHERE code = ?", (code,)).fetchone()

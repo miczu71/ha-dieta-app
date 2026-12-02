@@ -100,7 +100,7 @@ def _used_today(store: Store, source: str, today: date) -> int:
     return int(count) if day == today.isoformat() and count.isdigit() else 0
 
 
-def _skip_active(value: str | None, today: date) -> bool:
+def skip_active(value: str | None, today: date) -> bool:
     """Wpis ``crawl_skip`` (``<data ISO>[ powód]``) obowiązuje przez ``SKIP_TTL_DAYS`` dni."""
     since = parse_iso_date((value or "").split(" ", 1)[0])
     if since is None:
@@ -150,7 +150,7 @@ def crawl(
     skipped_urls = {
         key[len(skip_prefix) :]
         for key in store.meta_keys(skip_prefix)
-        if _skip_active(store.get_meta(key), today)
+        if skip_active(store.get_meta(key), today)
     }
     used = _used_today(store, name, today)
     added = skipped = errors = already = rate_limited = 0

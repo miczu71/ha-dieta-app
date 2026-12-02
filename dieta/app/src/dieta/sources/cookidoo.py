@@ -1,4 +1,4 @@
-"""Cookidoo (cookidoo.pl): kolekcje użytkownika, kolekcje serwisu i wyszukiwanie po kategoriach.
+"""Cookidoo (cookidoo.pl): kolekcje użytkownika i serwisu, wyszukiwanie po kategoriach i składnikach.
 
 Sieć wyłącznie przez wstrzyknięty klient (``dieta.cookidoo.CookidooClient``); „strona” przepisu to JSON
 ze szczegółami, a kcal i makro pochodzą ze źródła. Wyjątki klienta są tutaj, żeby konektor nie importował
@@ -16,6 +16,7 @@ from functools import partial
 from itertools import zip_longest
 from typing import Any, Protocol
 
+from dieta.catalog import skip_active
 from dieta.fetcher import FetchError
 from dieta.sources.base import Fetch, RawIngredient, Recipe, SourceAbort
 from dieta.sources.jsonld import split_amount_unit
@@ -28,7 +29,8 @@ SEARCH_CATEGORIES = tuple(
 CURSOR_KEY = "cookidoo_search_page"
 STALL_KEY = "cookidoo_search_stall"
 MAX_STALL_RUNS = 3  # trwale zepsuta kategoria nie może zatrzymać kursora na zawsze
-MAX_LEVELS = 3  # tyle stron wyszukiwania (po wszystkich kategoriach) najwyżej na przebieg
+MAX_LEVELS = 3  # tyle stron wyszukiwania (po wszystkich kategoriach albo składnikach) na przebieg
+TARGET_RATINGS = "4,5"  # wyszukiwanie po często kupowanych składnikach
 FAIL_PREFIX = "cookidoo_fail:"  # + id przepisu; wartość „<liczba różnych dni>:<ostatni dzień ISO>”
 MAX_FAIL_DAYS = 3  # po tylu różnych dniach z błędem przepis trafia do ``crawl_skip``
 
@@ -134,8 +136,10 @@ class CookidooSource:
         return None
 
     def list_urls(self, *, fetch: Fetch) -> list[str]:
-        """Kolekcje własne, potem na przemian kolekcje serwisu i wyszukiwanie (``fetch`` nieużywany).
+        """Kolekcje własne, potem kolekcje serwisu na przemian z wyszukiwaniem (``fetch`` nieużywany).
 
+        Gdy są nieznane przepisy z często kupowanymi składnikami, idą na przemian z nieznanymi z kolekcji
+        serwisu i kategorii (dzienny limit dzieli się mniej więcej po połowie), a znane na końcu.
         Przepisy z wcześniejszym błędem pobrania idą na koniec. Błąd części zapytań (poza abortem) zostaje
         w ``last_crawl_error``, a lista zawiera resztę; gdy nie ma nic, błąd leci dalej.
         """
@@ -153,7 +157,14 @@ class CookidooSource:
         custom = self._valid(attempt(lambda: self._client.custom_recipe_ids(errors.append)))
         managed = self._valid(attempt(lambda: self._client.managed_recipe_ids(errors.append)))
         search = self._search(attempt, errors)
-        ids = list(dict.fromkeys([*custom, *_interleave(managed, search)]))
+        rest = list(dict.fromkeys(_interleave(managed, search)))
+        known = self._known_urls(active_only=True)
+        taken = known | {URL_PREFIX + rid for rid in custom}
+        targeted = self._targeted(attempt, taken)
+        if targeted:
+            fresh = [rid for rid in rest if URL_PREFIX + rid not in taken]
+            rest = [*_interleave(targeted, fresh), *(rid for rid in rest if URL_PREFIX + rid in known)]
+        ids = list(dict.fromkeys([*custom, *rest]))
         if errors:
             if not ids:
                 raise errors[0]
@@ -228,6 +239,43 @@ class CookidooSource:
     def _valid(self, ids: list[str]) -> list[str]:
         return [i for i in ids if _ID_RE.fullmatch(i)]
 
+    def _known_urls(self, *, active_only: bool = False) -> set[str]:
+        """Adresy przepisów już w bazie albo pomijanych (``crawl_skip``).
+
+        ``active_only`` pomija wygasłe wpisy ``crawl_skip``, które crawl pobierze ponownie.
+        """
+        prefix = f"crawl_skip:{self.name}:"
+        skipped = {
+            key.removeprefix(prefix)
+            for key in self._store.meta_keys(prefix)
+            if not active_only or skip_active(self._store.get_meta(key), self._today)
+        }
+        return self._store.recipe_source_ids(self.name) | skipped
+
+    def _targeted(
+        self, attempt: Callable[[Callable[[], list[str]]], list[str]], taken: set[str]
+    ) -> list[str]:
+        """Przepisy spoza ``taken`` dla często kupowanych składników, przeplatane po składnikach.
+
+        Bez kursora: od strony 0, następna tylko gdy cała poprzednia nie dała nic nowego.
+        """
+        names = self._store.top_ingredients(today=self._today)
+        if not names:
+            return []
+
+        def hit_ids(query: str, page: int) -> list[str]:
+            return [hit.id for hit in self._client.search(query, page, ratings=TARGET_RATINGS)]
+
+        for page in range(MAX_LEVELS):
+            per_name = [attempt(partial(hit_ids, name, page)) for name in names]
+            if not any(per_name):
+                break
+            level = dict.fromkeys(self._valid(_interleave(*per_name)))
+            found = [rid for rid in level if URL_PREFIX + rid not in taken]
+            if found:
+                return found
+        return []
+
     def _search(
         self, attempt: Callable[[Callable[[], list[str]]], list[str]], errors: list[CookidooError]
     ) -> list[str]:
@@ -237,9 +285,7 @@ class CookidooSource:
         """
         raw = self._store.get_meta(CURSOR_KEY) or ""
         page = int(raw) if raw.isdigit() else 0
-        prefix = f"crawl_skip:{self.name}:"
-        known = self._store.recipe_source_ids(self.name)
-        known |= {key.removeprefix(prefix) for key in self._store.meta_keys(prefix)}
+        known = self._known_urls()
         found: list[str] = []
         for _ in range(MAX_LEVELS):
             before = len(errors)  # błędy kolekcji nie wstrzymują wyszukiwania

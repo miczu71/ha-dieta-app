@@ -13,8 +13,9 @@ from dieta.cookidoo import CookidooAbort, CookidooError, CookidooLoginBlocked
 from dieta.pipeline import default_crawl_runner, run_catalog
 from dieta.settings import Settings
 from dieta.sources.base import RawIngredient, Recipe
-from dieta.sources.cookidoo import SEARCH_CATEGORIES, CookidooSource
+from dieta.sources.cookidoo import MAX_LEVELS, SEARCH_CATEGORIES, CookidooSource, SearchHit
 from dieta.store import CookidooAccount, RecipeMeta, Store
+from dieta.zakupy_client import Purchase
 
 TODAY = date(2026, 12, 2)
 BASE = "https://cookidoo.pl/recipes/recipe/pl/"
@@ -64,10 +65,13 @@ class FakeClient:
         managed: list[str] | None = None,
         search: dict[tuple[str, int], list[str]] | None = None,
         errors: dict[str, Exception] | None = None,
+        queries: dict[tuple[str, int], list[str]] | None = None,
     ) -> None:
         self.custom = custom or []
         self.managed = managed or []
-        self.search = search or {}
+        self.categories = search or {}
+        self.queries = queries or {}
+        self.searched: list[tuple[str, int, str | None]] = []
         self.errors = errors or {}
         self.pages: list[int] = []
         self.fetched: list[str] = []
@@ -101,7 +105,14 @@ class FakeClient:
         category = category_id.removeprefix("VrkNavCategory-RPF-")
         if f"search:{category}" in self.errors:
             raise self.errors[f"search:{category}"]
-        return self.search.get((category, page), [])
+        return self.categories.get((category, page), [])
+
+    def search(self, query: str, page: int = 0, *, ratings: str | None = None) -> list[SearchHit]:
+        self.searched.append((query, page, ratings))
+        if f"query:{query}" in self.errors:
+            raise self.errors[f"query:{query}"]
+        ids = self.queries.get((query, page), [])
+        return [SearchHit(rid, f"Przepis {rid}", None, BASE + rid) for rid in ids]
 
     def details(self, recipe_id: str) -> dict[str, Any]:
         self.fetched.append(recipe_id)
@@ -419,6 +430,174 @@ def test_abort_during_search_still_propagates(store: Store) -> None:
     client = FakeClient(custom=["r1"], errors={"search:002": CookidooAbort("Cookidoo: przerwano")})
     with pytest.raises(CookidooAbort):
         CookidooSource(client, store).list_urls(fetch=lambda url: "")
+
+
+# --- celowane wyszukiwanie po częstych składnikach ---------------------------------------------------
+
+
+def _bought(store: Store, *names: str) -> None:
+    """Składniki od najczęściej do najrzadziej kupowanego."""
+    purchases = []
+    for index, name in enumerate(names):
+        days = tuple(TODAY - timedelta(days=d) for d in range(len(names) - index))
+        code = f"n:{index}"
+        purchases.append(Purchase(code, "lidl", name, (name,), len(days), 1.0, days[-1], TODAY, days, "food"))
+        store.set_mapping(code, "approved", name, None, name)
+    store.replace_purchases(purchases)
+
+
+def _targeted(store: Store, client: FakeClient) -> list[str]:
+    return _list(CookidooSource(client, store, today=TODAY))
+
+
+def test_targeted_alternate_with_unknown_then_known(store: Store) -> None:
+    _bought(store, "składnik a", "składnik b")
+    client = FakeClient(
+        custom=["r1", "r2"],
+        managed=["r10", "r11", "r12"],
+        search={("019", 0): ["r20", "r21", "r13"]},
+        queries={("składnik a", 0): ["r30", "r31", "r1"], ("składnik b", 0): ["r40", "r30", "r10", "x1"]},
+    )
+    _known(store, "r10")
+    store.set_meta(f"crawl_skip:cookidoo:{BASE}r11", TODAY.isoformat())
+    # celowane (nieznane, przeplot po składnikach): r30, r40, r31; pozostałe nieznane: r20, r21, r12, r13
+    expected = ["r1", "r2", "r30", "r20", "r40", "r21", "r31", "r12", "r13", "r10", "r11"]
+    assert _targeted(store, client) == expected
+    assert client.searched == [("składnik a", 0, "4,5"), ("składnik b", 0, "4,5")]
+
+
+def test_expired_skip_keeps_its_place_when_targeted(store: Store) -> None:
+    _bought(store, "składnik a")
+    store.set_meta(f"crawl_skip:cookidoo:{BASE}r10", (TODAY - timedelta(days=31)).isoformat())
+    store.set_meta(f"crawl_skip:cookidoo:{BASE}r11", TODAY.isoformat())
+    client = FakeClient(managed=["r10", "r11", "r12"], queries={("składnik a", 0): ["r30"]})
+    assert _targeted(store, client) == ["r30", "r10", "r12", "r11"]
+
+
+def test_targeted_share_half_of_daily_limit(store: Store, tmp_path: Path) -> None:
+    _bought(store, "składnik a")
+    for rid in ("r10", "r11"):
+        _known(store, rid)
+    client = FakeClient(
+        managed=["r10", "r11", "r12", "r13", "r14"],
+        queries={("składnik a", 0): ["r30", "r31", "r32"]},
+    )
+    settings = _settings(tmp_path, cookidoo_daily_limit=4)
+    result = _run(store, settings, cookidoo_client=lambda: client)["cookidoo"]
+    assert client.fetched == ["r30", "r12", "r31", "r13"]
+    assert (result.added, result.limit_reached) == (4, True)
+
+
+def test_custom_collections_stay_first_under_limit(store: Store, tmp_path: Path) -> None:
+    _bought(store, "składnik a")
+    client = FakeClient(
+        custom=["r1", "r2"],
+        managed=["r2", "r12", "r13"],
+        queries={("składnik a", 0): ["r1", "r30", "r31"]},
+    )
+    settings = _settings(tmp_path, cookidoo_daily_limit=4)
+    _run(store, settings, cookidoo_client=lambda: client)
+    assert client.fetched == ["r1", "r2", "r30", "r12"]
+
+
+@pytest.mark.parametrize(
+    ("targeted", "expected"),
+    [
+        ([], ["r12", "r13", "r14", "r15"]),
+        (["r30"], ["r30", "r12", "r13", "r14"]),
+    ],
+)
+def test_other_side_fills_limit_when_targeted_run_out(
+    store: Store, tmp_path: Path, targeted: list[str], expected: list[str]
+) -> None:
+    _bought(store, "składnik a")
+    client = FakeClient(managed=["r12", "r13", "r14", "r15"], queries={("składnik a", 0): targeted})
+    _run(store, _settings(tmp_path, cookidoo_daily_limit=4), cookidoo_client=lambda: client)
+    assert client.fetched == expected
+
+
+def test_targeted_fill_limit_when_rest_runs_out(store: Store, tmp_path: Path) -> None:
+    _bought(store, "składnik a")
+    client = FakeClient(managed=["r12"], queries={("składnik a", 0): ["r30", "r31", "r32", "r33"]})
+    _run(store, _settings(tmp_path, cookidoo_daily_limit=4), cookidoo_client=lambda: client)
+    assert client.fetched == ["r30", "r12", "r31", "r32"]
+
+
+def test_all_targeted_known_keeps_previous_order(store: Store) -> None:
+    _bought(store, "składnik a")
+    for rid in ("r10", "r30"):
+        _known(store, rid)
+    client = FakeClient(
+        custom=["r1"], managed=["r10", "r12"], queries={("składnik a", p): ["r30", "r1"] for p in range(9)}
+    )
+    assert _targeted(store, client) == ["r1", "r10", "r12"]
+
+
+def test_targeted_reads_next_level_only_when_level_is_known(store: Store) -> None:
+    _bought(store, "składnik a", "składnik b")
+    _known(store, "r30")
+    client = FakeClient(
+        queries={("składnik a", 0): ["r30"], ("składnik a", 1): ["r31"], ("składnik a", 2): ["r32"]}
+    )
+    assert _targeted(store, client) == ["r31"]
+    assert [(q, p) for q, p, _ in client.searched] == [
+        ("składnik a", 0),
+        ("składnik b", 0),
+        ("składnik a", 1),
+        ("składnik b", 1),
+    ]
+    assert store.get_meta(CURSOR) == "0"  # celowane nie mają kursora i nie ruszają kursora kategorii
+
+
+def test_targeted_reads_at_most_max_levels(store: Store) -> None:
+    _bought(store, "składnik a")
+    client = FakeClient(custom=["r1"], queries={("składnik a", p): [f"r3{p}"] for p in range(9)})
+    for p in range(9):
+        _known(store, f"r3{p}")
+    assert _targeted(store, client) == ["r1"]
+    assert [p for _, p, _ in client.searched] == list(range(MAX_LEVELS))
+
+
+def test_targeted_empty_level_ends_search(store: Store) -> None:
+    _bought(store, "składnik a")
+    client = FakeClient(custom=["r1"])
+    assert _targeted(store, client) == ["r1"]
+    assert [p for _, p, _ in client.searched] == [0]
+
+
+def test_targeted_search_error_keeps_rest(store: Store) -> None:
+    _bought(store, "składnik a", "składnik b")
+    client = FakeClient(
+        managed=["r12"],
+        queries={("składnik b", 0): ["r40"]},
+        errors={"query:składnik a": CookidooError("Cookidoo: fraza nieudana")},
+    )
+    assert _targeted(store, client) == ["r40", "r12"]
+    assert "fraza nieudana" in (store.get_meta("last_crawl_error:cookidoo") or "")
+
+
+def test_all_targeted_failed_keeps_previous_order(store: Store) -> None:
+    _bought(store, "składnik a")
+    _known(store, "r10")
+    client = FakeClient(
+        managed=["r10", "r12"], errors={"query:składnik a": CookidooError("Cookidoo: fraza nieudana")}
+    )
+    assert _targeted(store, client) == ["r10", "r12"]
+    assert "fraza nieudana" in (store.get_meta("last_crawl_error:cookidoo") or "")
+
+
+def test_abort_during_targeted_search_propagates(store: Store) -> None:
+    _bought(store, "składnik a")
+    client = FakeClient(custom=["r1"], errors={"query:składnik a": CookidooAbort("Cookidoo: przerwano")})
+    with pytest.raises(CookidooAbort):
+        _targeted(store, client)
+
+
+def test_without_purchases_no_search(store: Store) -> None:
+    _known(store, "r10")
+    client = FakeClient(custom=["r1"], managed=["r10", "r12"])
+    assert _targeted(store, client) == ["r1", "r10", "r12"]
+    assert client.searched == []
 
 
 # --- potok ------------------------------------------------------------------------------------------
