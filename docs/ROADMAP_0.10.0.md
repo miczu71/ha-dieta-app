@@ -149,4 +149,19 @@ Sonda E14a tylko odczyt.
   Do raportu wydania (bez poprawki): pierwsze „Cofnij” planu sprzed 0.10.0 ze starą migawką cofa też tamtą
   zmianę, komunikat o tym nie mówi; przebudowa blokad Cookidoo (pusher poza blokadą), flaga „tytuł własny”,
   scalenie cache — świadomie pominięte w `simplify`.
-- Następne: poprawki z recenzji → `release` 0.10.0 → na żywo → zamknięcie ROADMAP.
+- 2026-12-02: **poprawki z recenzji 1–4 ZROBIONE** (`99a959f`): verifier APPROVE, 1427 testów, ruff i mypy czyste.
+  Na bazie produkcyjnej tag „Dla dzieci” (Respo) ma 1002 przepisy, tytuł BLW/„dla dzieci” 2.
+  Otwarte (nieblokujące): zwykły `CookidooAbort` z zapytania celowanego zostawia klienta przerwanego, więc pierwsze
+  `fetch` tego przebiegu i tak przerwie import (test z fałszywym klientem tego nie łapie); ręcznie wpisana nazwa
+  istniejącego szablonu staje się tytułem wpisu; strona błędu z `/dzis/szablon` nie niesie nazwy szablonu.
+- 2026-12-02: **0.10.0 WYDANA i zainstalowana** (release opublikowany, pubguard 0 flag, kopia add-onu przy
+  aktualizacji). Na żywo: `/plan` mediana 0,35 s (pierwsze wejście 3,31 s; 0.9.0: 15,2 s), `/dzis` 0,19,
+  `/lista` 0,22, `/katalog` 0,21, `/bilans` 0,15; kolejność dnia w Planie i Dziś; Cofnij bez migawki i z migawką →
+  szkic, kalendarz tygodnia w Cookidoo pusty (odczyt API), nasze pozycje listy usunięte (85 → 53 sprzed naszego
+  zapisu); pula planera 3532 bez BLW, 1002 „Dla dzieci” z Respo w puli; wyszukanie i dodanie przepisu działa
+  (testowy „Gulasz”, serce potem zdjęte); Katalog wraca z `kat` i stroną; „Własne posiłki” jedna kolumna przy 390 px,
+  brak przewijania w poziomie (Plan, Profile, wyniki Cookidoo). Plan tygodnia 30.11 zostawiony jako zatwierdzony
+  i teraz wysłany do Cookidoo (przed testem był zatwierdzony, ale niewysłany). Nowego planu nie generowałem.
+  Generuj/Wymień na żywo nie mierzone (pomiar generowania na kopii bazy w E15: 2,45 s).
+- **Roadmapa ZAMKNIĘTA.** Do sprawdzenia po nocnym imporcie 2026-12-03: licznik Cookidoo, `last_crawl_error:cookidoo`,
+  przepisy z top składników, mapowanie i kcal przepisu „Gulasz”.
