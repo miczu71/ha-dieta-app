@@ -1,0 +1,82 @@
+# ROADMAP E13 — Garmin Connect (Personal API) w bilansie kcal osoby 1
+
+## Context
+Dieta liczy dziś TDEE jako BMR (Mifflin/Katch) × PAL, a `/bilans` porównuje zjedzone z celem — nie wie, ile osoba faktycznie spaliła.
+Osoba 1 nosi zegarek Garmin, który liczy kalorie spoczynkowe i aktywne. Od 21.10.2026 Garmin daje darmowe **Personal API**
+(klucz z Garmin Connect web → Ustawienia → Personal API Token, ważny 30 d–1 rok; `POST …/personal-api-key/token` z
+`Authorization: ApiKey <klucz>` → token Bearer 24 h, bez refresh, bez hasła/OTP). Endpoint:
+`GET https://personal.connectapi.garmin.com/usersummary-service/v2/dailysummaries?startDate&endDate`
+(oficjalny klient `github.com/garmin/connect-personal-api-python`). Nazwy pól kalorii niepotwierdzone (źródła: `totalKilocalories/
+activeKilocalories/bmrKilocalories` albo `calories.burnedActive/burnedResting`) → spike na żywym koncie.
+
+**Decyzje usera (2026-12-02):**
+- Planowanie: TDEE = średnia z 14 dni Garmina (zamiast BMR×PAL), gdy dość danych. Bilans dnia: zjedzone vs spalone
+  (dzień zamknięty pełny, dziś cząstkowy).
+- Klucz wklejany w sekcji „Konto Garmin” profilu osoby (jak Zepp), zapis w SQLite; per osoba.
+- Zakres: kalorie (spoczynkowe, aktywne, suma) + kroki/minuty aktywności informacyjnie.
+
+Repo: `/config/addons/ha-dieta-app` (gałąź `main`, worktree przez `wt`), roadmapa `docs/ROADMAP_E13.md`
+(E12 zostaje w kolejce, niezależna). Wydanie: Dieta **0.9.0**. Imiona nie trafiają do repo (hook) — „osoba 1”.
+
+## Etapy
+
+**E13a — spike (bez kodu add-onu).** User tworzy klucz i zapisuje go w `~/.secrets/garmin.env` (`GARMIN_API_KEY`).
+Skrypt `~/dev/garmin-spike/probe.py` (stdlib) przez `! secret-run garmin -- python3 probe.py`: token → dailysummaries za 14 dni
+i za dziś; wypisuje tylko nazwy kluczy JSON i wartości pól kcal/kroków/minut (bez tokenu, nagłówków, URL-i). Ustala: nazwy pól,
+czy dziś jest cząstkowe, max zakres dat (próba 30/180 dni), kod błędu złego klucza, czy jest pole daty wygaśnięcia klucza.
+Fixture JSON (zanonimizowany) → do testów. GO/NO-GO: brak pól kcal = stop.
+
+**E13b — klient `dieta/app/src/dieta/garmin.py`.** Wzorzec `zepp.py`: stdlib, szew `http=` (`default_http` jedyna sieć),
+błędy bez sekretów. `exchange_token(api_key)`, `daily_summaries(token, start, end)` → `list[GarminDay]`
+(date, total_kcal, active_kcal, bmr_kcal, steps, active_minutes). Wyjątki `GarminAuthError` (401/403 = klucz zły/wygasły),
+`GarminRateLimited` (429). Testy na fixture z E13a (`tests/test_garmin.py`).
+
+**E13c — migracja v15** w `store.py` `_MIGRATIONS` (+ `BACKUP_BEFORE_VERSIONS` += 15; testy `len == 15`):
+- `garmin_account(person_id PK, api_key, token, token_exp_ts, status 'linked'|'reconnect', last_sync_ts, last_error)` — dataclass `repr=False`.
+- `activity_day(person_id, day, total_kcal, active_kcal, bmr_kcal, steps, active_minutes, complete, synced_ts, PK(person_id, day))`
+  — upsert (dzień dzisiejszy nadpisywany, `complete=1` dla dni < dziś po synchronizacji po północy).
+
+**E13d — serwis + sync.** `garmin_service.py` (podłącz/odłącz/sync teraz; walidacja klucza od razu wymianą na token) i
+`garmin_sync.py` wg `zepp_sync.py`: co 1 h, pierwszy przebieg po 5 min; pobiera ostatnie 3 dni (domyka wczoraj), przy pierwszym
+połączeniu 30 dni wstecz. Token z bazy do wygaśnięcia, potem nowa wymiana. `GarminAuthError` → status `reconnect` + push raz
+(flaga w `meta`, jak Zepp). Start z `web/app.py` obok `zepp_sync.start()`.
+
+**E13e — UI „Konto Garmin”.** `web/garmin.py` (trasy `/garmin/{pid}/connect|sync|disconnect`) + `templates/_garmin.html`
+dołączone tam, gdzie `_zepp.html`: pole klucza (password), instrukcja gdzie go wygenerować, status, ostatnia synchronizacja,
+liczba dni danych, ostrzeżenie „klucz do odnowienia” przy `reconnect`.
+
+**E13f — TDEE z Garmina.** `targets.py` `person_targets`: gdy w ostatnich 14 zamkniętych dniach jest ≥ 10 z `complete=1`,
+`tdee = round(mean(total_kcal))`, nowe pole `tdee_source='garmin'|'pal'` i `tdee_days`; inaczej PAL jak dziś. `kcal_override`
+nadal wygrywa; `kcal_suggestion` (trend wagi) bez zmian. Planer (`plan_service.py:236`), push i bilans dostają to automatycznie
+przez `person_targets`. Karta profilu: „TDEE: Garmin, średnia 14 dni (n dni)” obok „BMR: …”. Testy w `test_targets.py`.
+
+**E13g — bilans dnia.** `realization.py` `PersonDayLog`/`PersonWeek`: `burned_kcal`, `burned_partial`, `steps`, `active_minutes`
+z `activity_day`. `/dzis`: „Spalone wg Garmina: X kcal (do HH:MM)” + kroki/minuty, „zjedzone − spalone”. `/bilans`: kolumna
+spalone i różnica dla dni zamkniętych; brak danych = „—”, nie zero. Osoba bez konta Garmin — widok jak dziś.
+
+**Wydanie** (łańcuch z CLAUDE.md): `simplify` → `code-review` → `release` 0.9.0 → user podłącza klucz w profilu osoby 1 →
+weryfikacja na żywo.
+
+Wykonawcy: E13a ja; E13b–E13e `haiku-worker` (wg planów etapów), E13f–E13g `sonnet-worker` (logika celu, ryzyko) + `verifier`.
+Po każdym etapie `stage-end`.
+
+## Ryzyka
+- Pola/zakres API inne niż w źródłach → E13a rozstrzyga przed kodem.
+- Garmin zawyża kalorie aktywne → średnia 14 dni + istniejąca korekta wg trendu wagi; przełącznik powrotu do PAL w profilu
+  (checkbox „Używaj TDEE z Garmina”, domyślnie wł.).
+- Klucz wygasa (max rok) → status `reconnect` + push; data wygaśnięcia, jeśli API ją zwraca.
+- Regulamin: tylko własne dane — każda osoba wkleja własny klucz, spełnione.
+
+## Rollback
+Wydanie poprzedniej wersji 0.8.0 przez Supervisor + przywrócenie `dieta.db.pre-v15` (kopia robiona automatycznie przed migracją).
+Odłączenie konta w UI wyłącza wpływ na TDEE bez wydania.
+
+## Weryfikacja
+- `cd /config/addons/ha-dieta-app/dieta/app && uv run pytest -q` (nowe: `test_garmin.py`, `test_garmin_sync.py`, `test_targets.py`,
+  `test_web_garmin.py`, bilans z `activity_day`).
+- Lokalnie (dane `~/budget_dev`-wzorzec, dev serwer): podłączenie klucza z `secret-run`, `activity_day` ma 30 wierszy.
+- Na żywo: `docker exec … python3 -I -` → liczba wierszy `activity_day` osoby 1, wartość dzisiejsza rośnie między synchronizacjami;
+  Playwright-HA przez ingress: karta profilu pokazuje „TDEE: Garmin”, `/dzis` „Spalone wg Garmina”, `/bilans` kolumna spalone.
+
+## Stan
+- 2026-12-02: plan zatwierdzony. E13a: sonda `~/dev/garmin-spike/probe.py` gotowa, czeka na klucz od osoby 1.
