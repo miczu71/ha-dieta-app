@@ -116,3 +116,17 @@ Odłączenie konta w UI wyłącza wpływ na TDEE bez wydania.
   minionych tygodni w bilansie (jak dotąd przy zmianie wagi). Formularza nie oglądano w przeglądarce.
 - Następny: **E13g** (`docs/PLAN_E13g.md`: spalone/kroki/minuty w `realization.py`, `/dzis`, `/bilans`;
   `sonnet-worker` + `verifier`). Potem wydanie 0.9.0.
+- 2026-12-02: **E13g ZROBIONE** (`905338e`, plan `docs/PLAN_E13g.md`) + `simplify` (`f1b2eb3`: `web/account.py`,
+  `ActivityDay.burned_kcal`, `activity_day_count`, `tests/garmin_fakes.py`; zaległe testy wycieku sekretów dopisane);
+  verifier APPROVE; 1272 testy, ruff i mypy czyste. Niewypchnięte. Render 390 px obejrzany na zrzutach (/dzis, /bilans).
+- 2026-12-02: **`code-review high` zrobiony — 6 ustaleń, NIEPOPRAWIONE** (następny etap `13-fix-release`):
+  1. WAŻNE `garmin_service.py:176`: `complete` zależy tylko od `date < today`; niepełny dzień (zegarek zsynchronizowany
+     ostatnio np. o 14:00) wchodzi do TDEE i bilansu jako pełny. Poprawka: `complete` tylko, gdy `data_until` sięga
+     końca dnia (oba formaty; najpierw sprawdzić na fixture/spike, jaka godzina oznacza pełny dzień).
+  2. WAŻNE `_start_day`: po udanym syncu cofa się tylko do `today-2`; dni dosłane później nie wracają.
+     Poprawka: zawsze pobierać 30 dni (jedno zapytanie).
+  3. `realization.py` bilans: dzień bez wpisów daje fałszywy deficyt. Poprawka: różnica (dzień i tydzień,
+     także /dzis w przeszłości) tylko gdy zjedzone > 0; suma „z N dni” po tych samych dniach.
+  4. `web/app.py:137`: przy TDEE z Garmina propozycja kcal wraca codziennie — ukrywać przy różnicy < 50 kcal.
+  5. `activity_day_count` liczy też dni bez danych — liczyć `wellness=1 AND total_kcal>0`.
+  6. `garmin.py:108`: `IncompleteRead` przy czytaniu ciała błędu → 500; łapać `http.client.HTTPException`.
