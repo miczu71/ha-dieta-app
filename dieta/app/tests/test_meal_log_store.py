@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from dieta.store import _MIGRATIONS, EntryItem, MealLogEntry, NutritionWrite, SnackEntry, Store
+from dieta.store import _MIGRATIONS, EntryItem, MealLogEntry, NutritionWrite, SnackEntry, SnackNotFound, Store
 
 
 def _entry(
@@ -153,7 +153,7 @@ def test_save_entries_is_one_transaction(tmp_path: Path) -> None:
     item = EntryItem("masło", 10, "g", 10)
     value = NutritionWrite("masło", 740, 0.7, 0.6, 82, None, "table", "high", "auto")
     foreign = SnackEntry(999, DAY, 1, "masło", 74.0, None, None, None)
-    with pytest.raises(LookupError):
+    with pytest.raises(SnackNotFound):
         store.save_entries([(_own(), [item])], [(foreign, [item])], [value])
     assert store.meal_log(DAY, DAY) == []
     assert store.ingredient_names() == {} and store.ingredient_nutrition() == {}

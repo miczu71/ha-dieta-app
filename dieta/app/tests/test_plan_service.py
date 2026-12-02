@@ -489,6 +489,20 @@ def test_is_kids_matches_tag_or_title_case_insensitive() -> None:
     assert not is_kids("Blwa z sałatą", ())
 
 
+@pytest.mark.parametrize("tag", ["Dla dzieci", "Potrawy dla dzieci", "dla malucha"])
+def test_is_kids_ignores_broad_phrases_in_tags(tag: str) -> None:
+    from dieta.store import is_kids
+
+    assert not is_kids("Kurczak z ryżem", (tag,))
+
+
+@pytest.mark.parametrize("tag", ["BLW", "Dla niemowląt", "Niemowlę", "dla niemowlaka"])
+def test_is_kids_matches_blw_and_infant_tags(tag: str) -> None:
+    from dieta.store import is_kids
+
+    assert is_kids("Kurczak z ryżem", (tag,))
+
+
 def test_pool_skips_kids_recipes_unless_liked(tmp_path: Path) -> None:
     store, settings, _ = _setup(tmp_path, people=())
     blw = store.upsert_recipe(

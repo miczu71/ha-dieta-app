@@ -548,20 +548,37 @@ def test_targeted_reads_next_level_only_when_level_is_known(store: Store) -> Non
     assert store.get_meta(CURSOR) == "0"  # celowane nie mają kursora i nie ruszają kursora kategorii
 
 
-def test_targeted_drops_empty_ingredient_but_retries_after_error(store: Store) -> None:
+def test_targeted_stops_after_first_failed_query(store: Store) -> None:
     _bought(store, "składnik a", "składnik b", "składnik c")
-    _known(store, "r30")
     client = FakeClient(
-        queries={("składnik c", 0): ["r30"], ("składnik c", 1): ["r31"]},
+        queries={("składnik a", 0): ["r30"], ("składnik c", 0): ["r31"]},
         errors={"query:składnik b": CookidooError("Cookidoo: błąd")},
     )
+    assert _targeted(store, client) == ["r30"]  # zebrane przed błędem zostaje
+    assert [(q, p) for q, p, _ in client.searched] == [("składnik a", 0), ("składnik b", 0)]
+
+
+def test_targeted_does_not_read_next_level_after_error(store: Store) -> None:
+    _bought(store, "składnik a", "składnik b")
+    _known(store, "r30")
+    client = FakeClient(
+        custom=["r1"],
+        queries={("składnik a", 0): ["r30"], ("składnik a", 1): ["r31"]},
+        errors={"query:składnik b": CookidooError("Cookidoo: błąd")},
+    )
+    assert _targeted(store, client) == ["r1"]
+    assert [(q, p) for q, p, _ in client.searched] == [("składnik a", 0), ("składnik b", 0)]
+
+
+def test_targeted_drops_empty_ingredient(store: Store) -> None:
+    _bought(store, "składnik a", "składnik b")
+    _known(store, "r30")
+    client = FakeClient(queries={("składnik b", 0): ["r30"], ("składnik b", 1): ["r31"]})
     assert _targeted(store, client) == ["r31"]
     assert [(q, p) for q, p, _ in client.searched] == [
-        ("składnik a", 0),  # pusto bez błędu: odpada
-        ("składnik b", 0),  # błąd: zostaje
-        ("składnik c", 0),
+        ("składnik a", 0),  # pusto: odpada
+        ("składnik b", 0),
         ("składnik b", 1),
-        ("składnik c", 1),
     ]
 
 
@@ -585,11 +602,26 @@ def test_targeted_search_error_keeps_rest(store: Store) -> None:
     _bought(store, "składnik a", "składnik b")
     client = FakeClient(
         managed=["r12"],
-        queries={("składnik b", 0): ["r40"]},
-        errors={"query:składnik a": CookidooError("Cookidoo: fraza nieudana")},
+        queries={("składnik a", 0): ["r40"]},
+        errors={"query:składnik b": CookidooError("Cookidoo: fraza nieudana")},
     )
     assert _targeted(store, client) == ["r40", "r12"]
-    assert "fraza nieudana" in (store.get_meta("last_crawl_error:cookidoo") or "")
+    error = store.get_meta("last_crawl_error:cookidoo") or ""
+    assert "wyszukiwanie po składnikach" in error and "fraza nieudana" in error
+
+
+def test_targeted_error_is_visible_after_earlier_errors(store: Store) -> None:
+    _bought(store, "składnik a")
+    client = FakeClient(
+        custom=["r1"],
+        errors={
+            "managed_page": CookidooError("Cookidoo: strona nieudana " + "x" * 300),
+            "query:składnik a": CookidooError("Cookidoo: fraza nieudana"),
+        },
+    )
+    assert _targeted(store, client) == ["r1"]
+    error = store.get_meta("last_crawl_error:cookidoo") or ""
+    assert "nieudane zapytania: 2" in error and "wyszukiwanie po składnikach" in error
 
 
 def test_all_targeted_failed_keeps_previous_order(store: Store) -> None:
@@ -602,11 +634,25 @@ def test_all_targeted_failed_keeps_previous_order(store: Store) -> None:
     assert "fraza nieudana" in (store.get_meta("last_crawl_error:cookidoo") or "")
 
 
-def test_abort_during_targeted_search_propagates(store: Store) -> None:
+def test_login_block_during_targeted_search_propagates(store: Store) -> None:
     _bought(store, "składnik a")
-    client = FakeClient(custom=["r1"], errors={"query:składnik a": CookidooAbort("Cookidoo: przerwano")})
-    with pytest.raises(CookidooAbort):
+    client = FakeClient(custom=["r1"], errors={"query:składnik a": CookidooLoginBlocked("Cookidoo: blokada")})
+    with pytest.raises(CookidooLoginBlocked):
         _targeted(store, client)
+
+
+def test_abort_during_targeted_search_keeps_collected_lists(store: Store) -> None:
+    _bought(store, "składnik a", "składnik b")
+    client = FakeClient(
+        custom=["r1"],
+        managed=["r10"],
+        search={("019", 0): ["r20"]},
+        errors={"query:składnik a": CookidooAbort("Cookidoo: przerwano")},
+    )
+    assert _targeted(store, client) == ["r1", "r10", "r20"]
+    assert [q for q, _, _ in client.searched] == ["składnik a"]
+    error = store.get_meta("last_crawl_error:cookidoo") or ""
+    assert "wyszukiwanie po składnikach" in error and "przerwano" in error
 
 
 def test_without_purchases_no_search(store: Store) -> None:

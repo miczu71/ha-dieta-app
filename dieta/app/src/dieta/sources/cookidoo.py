@@ -140,8 +140,9 @@ class CookidooSource:
 
         Gdy są nieznane przepisy z często kupowanymi składnikami, idą na przemian z nieznanymi z kolekcji
         serwisu i kategorii (dzienny limit dzieli się mniej więcej po połowie), a znane na końcu.
-        Przepisy z wcześniejszym błędem pobrania idą na koniec. Błąd części zapytań (poza abortem) zostaje
-        w ``last_crawl_error``, a lista zawiera resztę; gdy nie ma nic, błąd leci dalej.
+        Przepisy z wcześniejszym błędem pobrania idą na koniec. Błąd części zapytań (poza abortem; przy
+        wyszukiwaniu po składnikach poza blokadą logowania) zostaje w ``last_crawl_error``, a lista zawiera
+        resztę; gdy nie ma nic, błąd leci dalej.
         """
         errors: list[CookidooError] = []
 
@@ -162,7 +163,7 @@ class CookidooSource:
         rest = list(dict.fromkeys(_interleave(managed, search)))
         known = stored | skipped_urls(self._store, self.name, self._today)
         taken = known | {URL_PREFIX + rid for rid in custom}
-        targeted = self._targeted(attempt, errors, taken)
+        targeted = self._targeted(errors, taken)
         if targeted:
             fresh = [rid for rid in rest if URL_PREFIX + rid not in taken]
             rest = [*_interleave(targeted, fresh), *(rid for rid in rest if URL_PREFIX + rid in known)]
@@ -241,16 +242,12 @@ class CookidooSource:
     def _valid(self, ids: list[str]) -> list[str]:
         return [i for i in ids if is_recipe_id(i)]
 
-    def _targeted(
-        self,
-        attempt: Callable[[Callable[[], list[str]]], list[str]],
-        errors: list[CookidooError],
-        taken: set[str],
-    ) -> list[str]:
+    def _targeted(self, errors: list[CookidooError], taken: set[str]) -> list[str]:
         """Przepisy spoza ``taken`` dla często kupowanych składników, przeplatane po składnikach.
 
         Bez kursora: od strony 0, następna tylko gdy cała poprzednia nie dała nic nowego. Składnik z pustą
-        stroną (bez błędu) nie jest pytany o następne.
+        stroną nie jest pytany o następne. Pierwszy błąd kończy pytanie (kolejne dobiłyby do limitu błędów
+        klienta); poza blokadą logowania nie przerywa listowania, a jego opis idzie na początek ``errors``.
         """
         names = self._store.top_ingredients(today=self._today)
         if not names:
@@ -262,17 +259,23 @@ class CookidooSource:
         for page in range(MAX_LEVELS):
             per_name: list[list[str]] = []
             more: list[str] = []  # składniki warte pytania o następną stronę
+            failed = False
             for name in names:
-                before = len(errors)
-                per_name.append(attempt(partial(hit_ids, name, page)))
-                if per_name[-1] or len(errors) > before:
+                try:
+                    per_name.append(hit_ids(name, page))
+                except CookidooLoginBlocked:
+                    raise
+                except CookidooError as exc:  # także zwykły abort: zebrane listy muszą zostać
+                    # na początku, bo ``last_crawl_error`` pokazuje tylko pierwszy błąd
+                    errors.insert(0, CookidooError(f"wyszukiwanie po składnikach: {exc}"))
+                    failed = True
+                    break
+                if per_name[-1]:
                     more.append(name)
             names = more
-            if not any(per_name):
-                break
             level = dict.fromkeys(self._valid(_interleave(*per_name)))
             found = [rid for rid in level if URL_PREFIX + rid not in taken]
-            if found:
+            if found or failed or not names:
                 return found
         return []
 

@@ -527,12 +527,19 @@ class RecipeMeta:
     status: MetaStatus
 
 
-_KIDS_RE = re.compile(r"\bBLW\b|dla dzieci|dla niemowl|niemowl|dla malucha", re.IGNORECASE)
+class SnackNotFound(LookupError):
+    """Edytowana przekąska nie istnieje (albo nie należy do tego dnia i osoby)."""
+
+
+_INFANT_PATTERN = r"\bBLW\b|niemowl"
+_INFANT_TAG_RE = re.compile(_INFANT_PATTERN, re.IGNORECASE)
+_KIDS_TITLE_RE = re.compile(_INFANT_PATTERN + r"|dla dzieci|dla malucha", re.IGNORECASE)
 
 
 def is_kids(title: str, tags: Iterable[str]) -> bool:
-    """Przepis dla dzieci/BLW: dopasowanie w tytule i w każdym tagu osobno."""
-    return any(_KIDS_RE.search(text) for text in (title, *tags))
+    """Przepis dla dzieci/BLW. W tagach (każdy osobno) liczy się tylko BLW i niemowlęta: źródła tagują
+    „Dla dzieci” także zwykłe dania; szersze frazy obowiązują w tytule."""
+    return bool(_KIDS_TITLE_RE.search(title)) or any(_INFANT_TAG_RE.search(tag) for tag in tags)
 
 
 @dataclass(frozen=True)
@@ -2340,7 +2347,7 @@ class Store:
         """Wartości składników, wpisy dziennika i przekąski w jednej transakcji.
 
         Przekąska z ``id`` jest nadpisywana tylko, gdy należy do tego dnia i osoby (inaczej
-        ``LookupError`` i nic się nie zapisuje).
+        ``SnackNotFound`` i nic się nie zapisuje).
         """
         now = datetime.now().isoformat(timespec="seconds")
         with closing(self._connect_fk()) as conn, conn:
@@ -2384,7 +2391,7 @@ class Store:
                         (*values, snack_id, snack.day.isoformat(), snack.person_id),
                     )
                     if cur.rowcount != 1:
-                        raise LookupError(f"snack {snack_id} not found for this day and person")
+                        raise SnackNotFound(f"snack {snack_id} not found for this day and person")
                     conn.execute("DELETE FROM snack_item WHERE snack_id = ?", (snack_id,))
                 conn.executemany(
                     "INSERT INTO snack_item (snack_id, pos, ingredient_id, amount, unit, grams) "

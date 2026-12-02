@@ -14,9 +14,11 @@ from fastapi.testclient import TestClient
 from dieta import pipeline
 from dieta.cookidoo import CookidooAbort, CookidooError, CookidooLoginBlocked
 from dieta.match import DEFAULT_BASICS
+from dieta.plan_service import build_pool
 from dieta.settings import Settings
+from dieta.sources.base import Recipe
 from dieta.sources.cookidoo import URL_PREFIX, SearchHit
-from dieta.store import Store
+from dieta.store import RecipeMeta, Store
 from dieta.web.app import create_app
 
 BUSY = "Trwa import, spróbuj za chwilę"
@@ -166,7 +168,7 @@ def test_add_saves_liked_recipe_outside_daily_limit(app: App) -> None:
     assert 'value="r1"' not in page
 
 
-def test_add_existing_recipe_only_sets_heart(app: App) -> None:
+def test_add_existing_recipe_sets_heart_and_restores_dismissed(app: App) -> None:
     app.add()
     (row,) = app.recipes()
     app.store.set_flag(row.id, "liked", False)
@@ -175,8 +177,66 @@ def test_add_existing_recipe_only_sets_heart(app: App) -> None:
     response = app.add()
     assert response.status_code == 303 and response.headers["location"].endswith("notice=jest")
     assert app.fake.created == created and app.fake.fetched == ["r1"]
-    assert app.store.recipe_flags(row.id) == (True, True)
+    assert app.store.recipe_flags(row.id) == (True, False)
     assert "już w katalogu" in app.web.get("/katalog/cookidoo?notice=jest").text
+
+
+def test_add_new_recipe_clears_dismissed_flag(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Przepis pojawił się i został odrzucony między sprawdzeniem a zapisem."""
+    original = app.fake.details
+
+    def details(recipe_id: str) -> dict[str, Any]:
+        url = URL_PREFIX + recipe_id
+        recipe = Recipe("cookidoo", url, "Zupa A", url, None, 1, 1, 1, 1, 1, 1, (), None, ())
+        recipe_id_db = app.store.upsert_recipe(recipe, RecipeMeta("lunch", 1, False, "rule"))
+        app.store.set_flag(recipe_id_db, "dismissed")
+        return original(recipe_id)
+
+    monkeypatch.setattr(app.fake, "details", details)
+    app.add()
+    (row,) = app.recipes()
+    assert (row.liked, row.dismissed) == (True, False)
+
+
+def test_add_maps_ingredients(app: App) -> None:
+    app.fake.data = {**_details("r1"), "ingredients": [{"name": "masło", "description": "20 g"}]}
+    app.add()
+    (row,) = app.recipes()
+    names = [name for _, name in app.store.recipe_ingredient_names(row.id)]
+    assert names and None not in names
+
+
+def test_added_recipe_enters_planner_pool(app: App) -> None:
+    app.fake.data = {
+        **_details("r1"),
+        "nutrition_groups": [
+            {
+                "recipe_nutritions": [
+                    {
+                        "quantity": 1,
+                        "unit_notation": "porcję",
+                        "nutritions": [
+                            {"type": kind, "number": number}
+                            for kind, number in (("kcal", 320), ("protein", 11), ("fat", 9), ("carb2", 40))
+                        ],
+                    }
+                ]
+            }
+        ],
+    }
+    app.add()
+    (row,) = app.recipes()
+    assert [c.id for c in build_pool(app.store, app.settings).items] == [row.id]
+    app.store.set_flag(row.id, "dismissed")
+    assert build_pool(app.store, app.settings).items == []
+    app.add()
+    assert [c.id for c in build_pool(app.store, app.settings).items] == [row.id]
+
+
+def test_client_error_is_logged(app: App, caplog: pytest.LogCaptureFixture) -> None:
+    app.fake.error = CookidooError("Cookidoo: wyszukiwanie — nieudane zapytanie (X)")
+    app.search()
+    assert [r.levelname for r in caplog.records if "nieudane zapytanie (X)" in r.getMessage()] == ["WARNING"]
 
 
 @pytest.mark.parametrize("rid", ["", "abc", "r1/../x", "r", "r1 "])

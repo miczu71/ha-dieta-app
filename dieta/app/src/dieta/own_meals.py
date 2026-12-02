@@ -35,6 +35,7 @@ from dieta.store import (
     NutritionSource,
     NutritionWrite,
     SnackEntry,
+    SnackNotFound,
     Store,
     TemplateItem,
 )
@@ -519,6 +520,12 @@ def _name_taken_elsewhere(store: Store, name: str, slot: str) -> str | None:
     return None
 
 
+def saved_template_name(store: Store, name: str) -> str | None:
+    """Nazwa zapisanego szablonu odpowiadająca ``name`` (np. z pola po „Wczytaj”); inaczej None."""
+    key = clean_name(name).casefold()
+    return next((m.name for m in store.own_meals() if clean_name(m.name).casefold() == key), None)
+
+
 def save_template(store: Store, name: str, slot: str, previews: Sequence[Preview]) -> str | None:
     """Zapisuje poprawione wartości składników i szablon; zwraca komunikat błędu albo None.
 
@@ -545,8 +552,11 @@ def _auto_title(names: Iterable[str]) -> str:
     return ", ".join(names)[:MAX_NAME_CHARS]
 
 
-def _kept_title(store: Store, day: date, person_id: int, slot: str, snack_id: int | None) -> str | None:
-    """Tytuł edytowanego wpisu, gdy różni się od automatycznego (np. nazwa szablonu); inaczej None."""
+def _kept_title(
+    store: Store, day: date, person_id: int, slot: str, snack_id: int | None, names: set[str]
+) -> str | None:
+    """Tytuł edytowanego wpisu, gdy różni się od automatycznego (np. nazwa szablonu), a nowe składniki
+    ``names`` mają choć jeden wspólny z poprzednimi; inaczej None."""
     entry: SnackEntry | MealLogEntry | None = None
     if slot != SNACK:
         entry = next(
@@ -565,7 +575,7 @@ def _kept_title(store: Store, day: date, person_id: int, slot: str, snack_id: in
         items = store.snack_items(snack_id)
     else:
         items = store.meal_log_items(day, person_id, slot)
-    if not items or entry.title == _auto_title(i.name for i in items):
+    if names.isdisjoint(i.name for i in items) or entry.title == _auto_title(i.name for i in items):
         return None
     return entry.title
 
@@ -601,7 +611,7 @@ def save(
         people += [(pid, also_multiplier, None) for pid in PERSON_IDS if pid != person_id]
 
     if not title:
-        title = _kept_title(store, day, person_id, slot, snack_id)
+        title = _kept_title(store, day, person_id, slot, snack_id, {p.name for p in previews})
     title = title or _auto_title(p.name for p in previews)
     meals: list[tuple[MealLogEntry, list[EntryItem]]] = []
     snacks: list[tuple[SnackEntry, list[EntryItem]]] = []
@@ -639,8 +649,9 @@ def save(
                 totals.carbs,
             )
             meals.append((entry, items))
+    writes = _nutrition_writes(store, previews)
     try:
-        store.save_entries(meals, snacks, _nutrition_writes(store, previews))
-    except LookupError:  # przekąska zniknęła po sprawdzeniu, nic nie zapisano
+        store.save_entries(meals, snacks, writes)
+    except SnackNotFound:  # przekąska zniknęła po sprawdzeniu, nic nie zapisano
         return SaveResult(rz.NOTICE_BAD, person_id, "Nic nie zapisano. Ta przekąska już nie istnieje.")
     return SaveResult(rz.NOTICE_OK, person_id)

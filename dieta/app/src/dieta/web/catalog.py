@@ -26,7 +26,7 @@ from ..sources.cookidoo import (
     is_recipe_id,
 )
 from ..store import MEAL_CATEGORIES, RecipeRow, Store
-from ..sync import stats
+from ..sync import map_recipe_ingredients, stats
 from .kupujemy import MEAL_LABELS, queue_size
 
 log = logging.getLogger(__name__)
@@ -222,6 +222,7 @@ def make_catalog_router(
             with cookidoo_client() as client:
                 return call(client), ""
         except CookidooError as exc:  # nasz komunikat, bezpieczny
+            log.warning("Cookidoo: błąd zapytania z katalogu: %s", exc)
             return None, str(exc)
         except Exception as exc:  # noqa: BLE001 — tylko typ (komunikat może zawierać tokeny i adresy)
             log.warning("Cookidoo: błąd zapytania z katalogu (%s)", type(exc).__name__)
@@ -250,6 +251,11 @@ def make_catalog_router(
             query_max=QUERY_MAX,
         )
 
+    def _favourite(recipe_id: int) -> None:
+        """Ręczne dodanie: serce i powrót z odrzuconych."""
+        store.set_flag(recipe_id, "liked", True)
+        store.set_flag(recipe_id, "dismissed", False)
+
     # przed ``/katalog/{recipe_id}``; ``def``, bo klient Cookidoo ma własną pętlę asyncio
     @router.get("/katalog/cookidoo")
     def cookidoo_search(request: Request, q: str = "", notice: str = "") -> Response:
@@ -260,7 +266,7 @@ def make_catalog_router(
 
     @router.post("/katalog/cookidoo/dodaj")
     def cookidoo_add(request: Request, recipe_id: str = Form(""), q: str = Form("")) -> Response:
-        """Ręczne dodanie przepisu z sercem; poza dziennym limitem importu."""
+        """Ręczne dodanie przepisu z sercem (zdejmuje odrzucenie); poza dziennym limitem importu."""
         _require_cookidoo()
         if not is_recipe_id(recipe_id):
             raise HTTPException(404)
@@ -276,12 +282,13 @@ def make_catalog_router(
             recipe = source.parse(url, source.fetch(url))
             if recipe is None:
                 return False
-            store.set_flag(store.upsert_recipe(recipe, meta_from_rules(recipe)), "liked", True)
+            _favourite(store.upsert_recipe(recipe, meta_from_rules(recipe)))
+            map_recipe_ingredients(store, None)
             return True
 
         existing = store.recipe_ids_by_source_id("cookidoo").get(url)
         if existing is not None:  # bez sieci i bez blokady
-            store.set_flag(existing, "liked", True)
+            _favourite(existing)
             return back("jest")
         done, error = _with_cookidoo(add)
         if not done:

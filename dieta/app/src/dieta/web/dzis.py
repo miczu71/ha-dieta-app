@@ -366,6 +366,8 @@ def make_dzis_router(
             today,
             snack_id=snack_id,
             also_multiplier=factor,
+            # „Wczytaj” przenosi nazwę w polu szablonu; wpisana, niezapisana nazwa nie liczy się
+            title=om.saved_template_name(store, template_name),
         )
         if result.error is not None:
             return page(result.error, totals)

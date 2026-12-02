@@ -20,6 +20,7 @@ from dieta.store import (
     Profile,
     RecipeMeta,
     SnackEntry,
+    SnackNotFound,
     Store,
     TemplateItem,
 )
@@ -1152,7 +1153,7 @@ def test_save_after_snack_vanished_shows_message_not_500(
     client, _ = _own_client(tmp_path)
 
     def vanished(self: Store, *args: object, **kwargs: object) -> None:
-        raise LookupError("przekąska zniknęła")
+        raise SnackNotFound("przekąska zniknęła")
 
     monkeypatch.setattr(Store, "save_entries", vanished)
     page = _check_and_save(client, _rows(_open(client, "breakfast"), *EGGS))
@@ -1212,3 +1213,75 @@ def test_regular_entry_gets_new_automatic_title_after_ingredient_change(tmp_path
     _check_and_save(client, data | {"id": str(snack.id)})
     [snack] = store.snacks(today, today)
     assert snack.title == "masło, jajka"
+
+
+def test_other_lookup_error_on_save_is_not_reported_as_vanished_snack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _ = _own_client(tmp_path)
+    data = _rows(_open(client, "breakfast"), *EGGS)
+
+    def broken(self: Store, *args: object, **kwargs: object) -> None:
+        raise KeyError("inny błąd")
+
+    monkeypatch.setattr(Store, "save_entries", broken)
+    with pytest.raises(KeyError):
+        _check_and_save(client, data)
+
+
+@pytest.mark.parametrize("slot", ["breakfast", "przekaska"])
+def test_replacing_all_ingredients_gives_automatic_title(tmp_path: Path, slot: str) -> None:
+    client, store = _own_client(tmp_path)
+    _save_template(client, "Moja jajecznica", *EGGS)
+    [template] = store.own_meals()
+    _apply(client, template.id, slot=slot)
+    data = _rows(_open(client, slot), ("xyzzy", "100", "g"), ("", "", "g"))  # drugi wiersz wyczyszczony
+    if slot == "przekaska":
+        data |= {"id": str(_title_and_id(store, slot)[1])}
+    _exact_row(store)
+    _check_and_save(client, data)
+    assert _title_and_id(store, slot)[0] == "xyzzy"
+
+
+@pytest.mark.parametrize("slot", ["breakfast", "przekaska"])
+def test_partly_common_ingredients_keep_title(tmp_path: Path, slot: str) -> None:
+    client, store = _own_client(tmp_path)
+    _save_template(client, "Moja jajecznica", *EGGS)
+    [template] = store.own_meals()
+    _apply(client, template.id, slot=slot)
+    _exact_row(store)
+    data = _rows(_open(client, slot), ("masło", "10", "g"), ("xyzzy", "100", "g"))
+    if slot == "przekaska":
+        data |= {"id": str(_title_and_id(store, slot)[1])}
+    _check_and_save(client, data)
+    assert _title_and_id(store, slot)[0] == "Moja jajecznica"
+
+
+@pytest.mark.parametrize("slot", ["breakfast", "przekaska"])
+def test_loaded_template_name_replaces_old_title(tmp_path: Path, slot: str) -> None:
+    client, store = _own_client(tmp_path)
+    _save_template(client, "Moja jajecznica", *EGGS)
+    _save_template(client, "Samo masło", ("masło", "20", "g"))
+    templates = {t.name: t.id for t in store.own_meals()}
+    _apply(client, templates["Moja jajecznica"], slot=slot)
+    url = f"/wpis?dzien={date.today().isoformat()}&osoba=1&slot={slot}"
+    if slot == "przekaska":
+        url += f"&id={_title_and_id(store, slot)[1]}"
+    form = _fields(client.get(f"{url}&szablon={templates['Samo masło']}"))
+    _check_and_save(client, form)
+    assert _title_and_id(store, slot)[0] == "Samo masło"
+
+
+def test_unsaved_template_name_does_not_become_entry_title(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    _check_and_save(client, _rows(_open(client, "breakfast"), *EGGS) | {"nazwa_szablonu": "Niezapisany"})
+    assert _title_and_id(store, "breakfast")[0] == "jajka, masło"
+
+
+def _title_and_id(store: Store, slot: str) -> tuple[str, int | None]:
+    today = date.today()
+    if slot == "przekaska":
+        [snack] = store.snacks(today, today)
+        return snack.title, snack.id
+    [entry] = [e for e in store.meal_log(today, today) if e.slot == slot]
+    return entry.title, None
