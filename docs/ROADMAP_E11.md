@@ -1,0 +1,75 @@
+# E11 — Cookidoo w Diecie (przepisy → planer → kalendarz i lista)
+
+## Kontekst
+Dieta 0.7.0 nie ma otwartego etapu. User chce, żeby plan częściej zawierał dania na Thermomix. Ustalenia z wywiadu (2026-12-02):
+- potrzebna aktywna subskrypcja Cookidoo;
+- do katalogu trafiają przepisy z nocnego wyszukiwania PL (z limitem) oraz wszystkie z kolekcji i ulubionych usera;
+- planer ma tygodniowe minimum posiłków z Cookidoo (opcja), o ile pasują kcal i znajomość składników;
+- przy „Zatwierdź” przepisy z Cookidoo idą do kalendarza „Mój tydzień”, a brakujące składniki jako dodatkowe pozycje na listę Cookidoo; „Cofnij” i ponowne zatwierdzenie aktualizują Cookidoo;
+- login przez opcje add-onu: e-mail i hasło (`password`), token zapisany w `/data`.
+
+**Kto korzysta:** obie osoby (Plan, Lista, Thermomix). **Automatycznie:** nocny import przepisów. **Za zgodą:** zapis do Cookidoo tylko przy „Zatwierdź”/„Cofnij”; ruszamy wyłącznie pozycje dodane przez Dietę. **Sukces:**
+- ≥80% importowanych przepisów ma kcal ze źródła;
+- plan tygodnia zawiera ≥ minimum posiłków z Cookidoo;
+- po zatwierdzeniu dania są w kalendarzu na Thermomiksie, a brakujące pozycje na liście w aplikacji.
+
+Repo: `/config/addons/ha-dieta-app`, `main`. Kod w `dieta/app/src/dieta`. Testy w `dieta/app`: `ruff check . && ruff format --check . && mypy && timeout 580 uv run --extra dev pytest -q`.
+
+Ryzyko: API Cookidoo jest nieoficjalne (`cookidoo-api`, aiohttp), więc może się zmienić i grozi blokadą konta przy dużym ruchu. Dlatego niski limit nocny, odstępy między zapytaniami, błędy jako baner, a nie wyjątek.
+
+## Etapy
+
+**C0 — sonda na żywo (bez kodu add-onu, bramka).**
+- User wpisuje `COOKIDOO_EMAIL`/`COOKIDOO_PASSWORD` do `~/.secrets/cookidoo.env` i dopisuje nazwę do `~/.claude/secrets-index.md`.
+- Rozszerzam `~/dev/dieta-spike/scripts/e0_cookidoo.py` (tylko odczyt, wypisuje liczby i nazwy pól): subskrypcja, `search_recipes` PL (kategorie), kolekcje (managed/custom), `get_recipe_details` ×20 (kcal/makro na porcję, porcje, składniki), odczyt kalendarza i listy, odświeżenie tokenu.
+- Uruchamia user: `! secret-run cookidoo -- <venv>/bin/python …`. Sprawdzam też, czy 0.19 instaluje się na musl (pip wybrał 0.18.4 przy `--only-binary`).
+- Bramka: wyszukiwanie PL działa i ≥80% próbki ma kcal. Niezaliczona → stop i pytanie.
+
+**C1 — klient, konto, źródło w katalogu (ryzyko → sonnet-worker).**
+- `requirements.txt` + `pyproject`: `cookidoo-api` (wersja z C0).
+- Nowy `dieta/cookidoo.py`: synchroniczna fasada (`asyncio.run` w wątku), ładowanie i zapis tokenu, odświeżanie, brak sekretów w `repr` i wyjątkach (wzór `zepp.py`).
+- Migracja 14 (kopia `pre-v14`):
+  - `cookidoo_account` (token_json, status, last_error);
+  - `cookidoo_push` (week_start, kind ∈ {calendar, item}, cookidoo_id, recipe_id, date), żeby ruszać tylko swoje pozycje.
+- `sources/cookidoo.py` implementuje `RecipeSource`:
+  - `list_urls`: kolekcje oraz wyszukiwanie po kategoriach do limitu `cookidoo_daily_limit` (domyślnie 40);
+  - `prefetched`: szczegóły przepisu → `Recipe` (kcal ze źródła, `kcal_source='source'`, tag `thermomix`, URL cookidoo.pl).
+- Rejestr: `pipeline.py` `SOURCE_FACTORIES`/`SOURCE_LABELS`, `settings.py` `KNOWN_SOURCES`.
+- `config.yaml`: `cookidoo` w `sources`, `cookidoo_email`, `cookidoo_password: password?`, `cookidoo_daily_limit`. Do tego `translations/pl|en.yaml`.
+- Baner błędu logowania w Katalogu. Składniki przez istniejące `map_recipe_ingredients`.
+- Testy bez sieci (wstrzyknięty fałszywy klient).
+
+**C2 — minimum Cookidoo w planerze.**
+- Opcja `cookidoo_min_per_week` (domyślnie 3, 0 = wyłączone).
+- `planner.generate` dobiera najpierw najlepsze przepisy z Cookidoo spełniające kcal i znajomość, do minimum. Gdy za mało kandydatów → ostrzeżenie w `Outcome` (jak próg śniadań).
+- `swap_session`/`swap_day` nie schodzą poniżej minimum, gdy jest zamiennik z Cookidoo.
+- Testy planera z fałszywym katalogiem.
+
+**C3 — zapis do Cookidoo przy Zatwierdź/Cofnij.**
+- Zaczep w `plan_service.approve`/`undo` (`plan_service.py:387,466`), w tle przez `to_thread`, bez blokowania odpowiedzi:
+  - przy zatwierdzeniu przepisy z Cookidoo idą do kalendarza na dzień gotowania;
+  - brakujące składniki z `shopping.shopping_list` (`shopping.py:323`) idą jako dodatkowe pozycje;
+  - id zapisuję w `cookidoo_push`;
+  - przy ponownym zatwierdzeniu i przy „Cofnij” najpierw usuwam pozycje z `cookidoo_push` dla tego tygodnia.
+- Błąd → `last_error` + baner w Planie („nie zapisano do Cookidoo”) i przycisk „Wyślij ponownie”.
+- Testy z fałszywym klientem (idempotencja, cofnięcie, cudze pozycje nietknięte).
+
+**Wydanie 0.8.0:** `simplify` → `code-review` (+ silent-failure-hunter, pr-test-analyzer, security na `v0.7.0..HEAD`) → `release` → na żywo:
+- migracja v14 i kopia;
+- nocny import przepisów Cookidoo (albo ręczne „Odśwież”) z kcal;
+- wygenerowany plan z minimum;
+- zatwierdzenie → wpis w kalendarzu i na liście w aplikacji Cookidoo (sprawdza user na telefonie/TM);
+- „Cofnij” usuwa te pozycje.
+
+Każdy etap C1–C3 ma w `docs/PLAN_E11_C<n>.md` sekcję **Wykonawca** (pliki, testy, DONE, NIE RÓB). Wykonanie: worker → claimcheck → verifier. Jedno wydanie na koniec.
+
+## Rollback
+- Szybki: usunąć `cookidoo` z `sources` i ustawić `cookidoo_min_per_week: 0`; Dieta działa jak w 0.7.0.
+- Pełny: reinstalacja 0.7.0 i przywrócenie `dieta.db.pre-v14`, bo migracja 14 tylko dodaje tabele.
+- Pozycje w Cookidoo: „Cofnij” planu albo ręcznie w aplikacji (Dieta dodaje tylko swoje, oznaczone w `cookidoo_push`).
+
+## Pierwszy krok po zatwierdzeniu
+Kopia planu → `docs/ROADMAP_E11.md` w repo i commit docs. Potem C0: instrukcja dla usera (plik sekretów) i rozszerzona sonda.
+
+## Weryfikacja
+Na każdym etapie: ruff, mypy i pytest w `dieta/app`, verifier ACCEPT. Na żywo po wydaniu: punkty z sekcji „Wydanie” oraz logi add-onu bez wyjątków przez SSH `docker logs`.
