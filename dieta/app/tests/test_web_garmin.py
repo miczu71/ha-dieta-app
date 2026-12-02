@@ -1,6 +1,8 @@
 """Trasy i sekcja „Konto Garmin”. Sieć fałszywa: ``FakeGarmin`` przez ``garmin_http``."""
 
 import logging
+import re
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -9,7 +11,7 @@ from test_garmin_service import KEY, NOW, FakeGarmin
 
 from dieta.garmin import HttpResult
 from dieta.settings import Settings
-from dieta.store import Store
+from dieta.store import ActivityDay, GarminAccount, Profile, Store
 from dieta.web.app import create_app
 from dieta.web.garmin import banner
 
@@ -106,7 +108,7 @@ def test_rate_limit_and_error_banners(tmp_path: Path, fake: FakeGarmin) -> None:
     assert "Nie udało się pobrać danych z Garmina" in c.get("/?garmin=error&p=1").text
 
 
-@pytest.mark.parametrize("path", ["connect", "sync", "disconnect"])
+@pytest.mark.parametrize("path", ["connect", "sync", "disconnect", "tdee"])
 def test_unknown_person_is_404(tmp_path: Path, fake: FakeGarmin, path: str) -> None:
     c = _client(tmp_path, fake)
     assert c.post(f"/garmin/3/{path}", data={"api_key": KEY}).status_code == 404
@@ -154,3 +156,56 @@ def test_banner_ignores_non_ascii_digits_and_huge_numbers() -> None:
     assert banner("ok", "²", "²") is not None
     assert banner("ok", "9" * 5000, "9" * 5000) is not None  # bez ValueError
     assert banner("unknown", "1", "1") is None
+
+
+def _checkbox(html: str) -> str:
+    return re.findall(r'<input[^>]*name="use_tdee"[^>]*>', html)[0]
+
+
+def test_tdee_route_switches_and_shows_banner(tmp_path: Path, fake: FakeGarmin) -> None:
+    c = _client(tmp_path, fake)
+    _connect(c)
+    assert "checked" in _checkbox(c.get("/").text)
+    r = c.post("/garmin/1/tdee")
+    assert r.status_code == 303 and _loc(r) == "../../?garmin=tdee_off&p=1"
+    html = c.get(_loc(r).replace("../../", "/")).text
+    assert "Cel liczony z aktywności w profilu (BMR × PAL)." in html and 'role="status"' in html
+    assert "checked" not in _checkbox(html)
+    r = c.post("/garmin/1/tdee", data={"use_tdee": "on"})
+    assert _loc(r) == "../../?garmin=tdee_on&p=1"
+    html = c.get(_loc(r).replace("../../", "/")).text
+    assert "Cel liczony z TDEE Garmina (gdy jest dość danych)." in html
+    assert "checked" in _checkbox(html)
+
+
+def test_tdee_checkbox_only_with_account(tmp_path: Path, fake: FakeGarmin) -> None:
+    c = _client(tmp_path, fake)
+    assert 'name="use_tdee"' not in c.get("/").text
+    _connect(c)
+    assert c.get("/").text.count('name="use_tdee"') == 1
+    Store(tmp_path / "dieta.db").set_garmin_status(1, "reconnect")
+    html = c.get("/").text
+    assert html.count('name="use_tdee"') == 1 and 'action="garmin/1/tdee"' in html
+    c.post("/garmin/1/disconnect")
+    assert 'name="use_tdee"' not in c.get("/").text
+
+
+def test_card_shows_garmin_tdee_only_with_enough_days(tmp_path: Path, fake: FakeGarmin) -> None:
+    c = _client(tmp_path, fake)
+    store = Store(tmp_path / "dieta.db")
+    today = date.today()
+    store.save_profile(
+        Profile(1, "f", date(today.year - 35, 1, 1), 168.0, 3, "maintain", 0.0, None, None, 0.3)
+    )
+    store.add_weight(1, today, 70.0)
+    store.save_garmin_account(GarminAccount(1, KEY, None, None, "linked", None, None))
+    days = [
+        ActivityDay(today - timedelta(days=i), 2500, None, None, None, None, True, None, True, 0)
+        for i in range(1, 11)
+    ]
+    store.upsert_activity_days(1, days[:9])
+    assert "TDEE: Garmin" not in c.get("/").text
+    store.upsert_activity_days(1, days[9:])
+    assert "TDEE: Garmin, średnia 14 dni (10 dni)" in c.get("/").text
+    c.post("/garmin/1/tdee")
+    assert "TDEE: Garmin, średnia" not in c.get("/").text

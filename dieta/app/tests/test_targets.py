@@ -1,12 +1,13 @@
-from datetime import date, datetime
+from dataclasses import replace
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from dieta import nutrition
 from dieta.settings import Settings
-from dieta.store import BodyRow, Profile, Store
-from dieta.targets import kcal_suggestion, person_targets
+from dieta.store import ActivityDay, BodyRow, GarminAccount, Profile, Store
+from dieta.targets import kcal_suggestion, person_targets, tdee_off_key
 from dieta.web.app import build_card
 
 
@@ -173,3 +174,150 @@ def test_suggestion_is_clamped_to_kcal_range() -> None:
     high = kcal_suggestion("gain", 0.5, 5900, -2.0)
     assert high == 6000
     assert kcal_suggestion("lose", 0.5, 800, 1.5) is None  # już na dolnej granicy → brak propozycji
+
+
+# --- TDEE z Garmina --------------------------------------------------------------------------------
+
+TODAY = date(2026, 11, 20)
+
+
+def _day(
+    offset: int, total: int | None = 2500, *, complete: bool = True, wellness: bool = True
+) -> ActivityDay:
+    """Dzień ``TODAY - offset`` z danymi syntetycznymi."""
+    return ActivityDay(
+        day=TODAY - timedelta(days=offset),
+        total_kcal=total,
+        active_kcal=None,
+        bmr_kcal=None,
+        steps=None,
+        active_minutes=None,
+        wellness=wellness,
+        data_until=None,
+        complete=complete,
+        synced_ts=0,
+    )
+
+
+def _account(person_id: int = 1, status: str = "linked") -> GarminAccount:
+    return GarminAccount(person_id, "SYNTH-KEY", None, None, status, None, None)  # type: ignore[arg-type]
+
+
+def _garmin_store(tmp_path: Path, days: list[ActivityDay], *, account: bool = True) -> Store:
+    store = Store(tmp_path / "d.db")
+    store.save_profile(_profile(1))
+    store.add_weight(1, TODAY, 70.0)
+    if account:
+        store.save_garmin_account(_account())
+    store.upsert_activity_days(1, days)
+    return store
+
+
+def _target(store: Store, tmp_path: Path, person_id: int = 1):  # type: ignore[no-untyped-def]
+    t = person_targets(store, _settings(tmp_path), person_id, today=TODAY)
+    assert t is not None
+    return t
+
+
+def _pal_tdee(store: Store) -> int:
+    profile = store.profile(1)
+    assert profile is not None
+    bmr = nutrition.bmr_mifflin("f", profile.age_on(TODAY), 168.0, 70.0)
+    return round(nutrition.tdee(bmr, 3))
+
+
+def test_garmin_days_without_account_use_pal(tmp_path: Path) -> None:
+    store = _garmin_store(tmp_path, [_day(i) for i in range(1, 15)], account=False)
+    t = _target(store, tmp_path)
+    assert (t.tdee_source, t.tdee_days, t.tdee) == ("pal", None, _pal_tdee(store))
+
+
+def test_nine_garmin_days_use_pal(tmp_path: Path) -> None:
+    store = _garmin_store(tmp_path, [_day(i) for i in range(1, 10)])
+    t = _target(store, tmp_path)
+    assert (t.tdee_source, t.tdee_days, t.tdee) == ("pal", None, _pal_tdee(store))
+
+
+def test_ten_garmin_days_use_mean_total(tmp_path: Path) -> None:
+    store = _garmin_store(tmp_path, [_day(i, 2400 + i * 10) for i in range(1, 11)])
+    t = _target(store, tmp_path)
+    assert (t.tdee_source, t.tdee_days, t.tdee) == ("garmin", 10, 2455)
+    profile = store.profile(1)
+    assert profile is not None
+    auto = nutrition.target_kcal(2455, profile.goal, profile.pace_kg_week)
+    assert t.auto_kcal == t.kcal == round(auto)
+    m = nutrition.macros(t.kcal, 70.0, profile.goal, profile.protein_g_kg, profile.fat_pct)
+    assert t.macros == m
+    bmr = nutrition.bmr_mifflin("f", profile.age_on(TODAY), 168.0, 70.0)
+    assert t.bmr == round(bmr)
+
+
+def test_garmin_window_bounds(tmp_path: Path) -> None:
+    days = [_day(i, 2000) for i in range(1, 10)]  # 9 dni, w tym today-1
+    days += [_day(0, 9000), _day(15, 9000)]  # dziś i today-15 poza oknem
+    store = _garmin_store(tmp_path, days)
+    assert _target(store, tmp_path).tdee_source == "pal"
+    store.upsert_activity_days(1, [_day(14, 3000)])
+    t = _target(store, tmp_path)
+    assert (t.tdee_source, t.tdee_days, t.tdee) == ("garmin", 10, 2100)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [_day(10, complete=False), _day(10, wellness=False), _day(10, None), _day(10, 0)],
+    ids=["incomplete", "no-wellness", "no-total", "zero-total"],
+)
+def test_unusable_garmin_day_is_skipped(tmp_path: Path, bad: ActivityDay) -> None:
+    store = _garmin_store(tmp_path, [_day(i) for i in range(1, 10)] + [bad])
+    assert _target(store, tmp_path).tdee_source == "pal"
+    store.upsert_activity_days(1, [_day(11)])
+    t = _target(store, tmp_path)
+    assert (t.tdee_source, t.tdee_days, t.tdee) == ("garmin", 10, 2500)
+
+
+def test_garmin_tdee_switch(tmp_path: Path) -> None:
+    store = _garmin_store(tmp_path, [_day(i) for i in range(1, 11)])
+    store.set_meta(tdee_off_key(1), "1")
+    t = _target(store, tmp_path)
+    assert (t.tdee_source, t.tdee_days, t.tdee) == ("pal", None, _pal_tdee(store))
+    store.set_meta(tdee_off_key(1), "")
+    assert _target(store, tmp_path).tdee_source == "garmin"
+
+
+def test_reconnect_account_with_data_uses_garmin(tmp_path: Path) -> None:
+    store = _garmin_store(tmp_path, [_day(i) for i in range(1, 11)])
+    store.set_garmin_status(1, "reconnect")
+    assert _target(store, tmp_path).tdee_source == "garmin"
+
+
+def test_kcal_override_wins_over_garmin(tmp_path: Path) -> None:
+    store = _garmin_store(tmp_path, [_day(i) for i in range(1, 11)])
+    store.save_profile(_profile(1, kcal_override=1900))
+    t = _target(store, tmp_path)
+    assert (t.tdee_source, t.tdee, t.kcal) == ("garmin", 2500, 1900)
+    assert t.auto_kcal == round(nutrition.target_kcal(2500, "lose", 0.4))
+
+
+def test_garmin_of_one_person_does_not_affect_other(tmp_path: Path) -> None:
+    store = _garmin_store(tmp_path, [_day(i) for i in range(1, 11)])
+    store.save_profile(_profile(2))
+    store.add_weight(2, TODAY, 70.0)
+    store.save_garmin_account(_account(2))
+    store.set_meta(tdee_off_key(2), "1")
+    assert _target(store, tmp_path, 1).tdee_source == "garmin"
+    t = _target(store, tmp_path, 2)
+    assert (t.tdee_source, t.tdee_days, t.tdee) == ("pal", None, _pal_tdee(store))
+    store.set_meta(tdee_off_key(2), "")
+    assert _target(store, tmp_path, 2).tdee_source == "pal"  # brak własnych dni
+
+
+def test_build_card_sets_tdee_days(tmp_path: Path) -> None:
+    store = Store(tmp_path / "d.db")
+    store.save_profile(_profile(1))
+    store.add_weight(1, date.today(), 70.0)
+    assert build_card(store, _settings(tmp_path), 1).tdee_days is None
+    store.save_garmin_account(_account())
+    shift = date.today() - TODAY
+    store.upsert_activity_days(1, [replace(d, day=d.day + shift) for d in map(_day, range(1, 12))])
+    card = build_card(store, _settings(tmp_path), 1)
+    assert (card.tdee_days, card.tdee) == (11, 2500)

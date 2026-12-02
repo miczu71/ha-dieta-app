@@ -13,6 +13,13 @@
 </form>
 <p class="dz-note">Klucz utworzysz na connect.garmin.com → Ustawienia → Personal API Token (ważny od 30 dni do roku). Dane pobierane co godzinę.</p>
 {% endmacro %}
+{% macro tdee_form(pid, on) %}
+<form method="post" action="garmin/{{ pid }}/tdee" class="dz-form">
+  <label class="dz-check"><input type="checkbox" name="use_tdee"{{ ' checked' if on }}>Używaj TDEE z Garmina</label>
+  <p class="dz-note">Potrzeba co najmniej 10 pełnych dni z ostatnich 14; inaczej liczy się aktywność z profilu.</p>
+  <button class="dz-btn" type="submit">Zapisz</button>
+</form>
+{% endmacro %}
 {% set gv = garmin_views[c.person_id] %}
 {% set gb = garmin_banner if garmin_banner and garmin_banner.pid == c.person_id else none %}
 <details class="dz-details"{% if gb or gv.status == 'reconnect' %} open{% endif %}>
@@ -21,6 +28,7 @@
   {% if gv.status == 'linked' %}
     <p class="dz-sub">Połączono. Dni z danymi: <span class="dz-num">{{ gv.count }}</span>{% if gv.last_sync_ts %} · ostatnia synchronizacja: {{ fmt_ts(gv.last_sync_ts) }}{% endif %}</p>
     {% if gv.last_error %}<p class="dz-err" role="alert">Ostatni błąd: {{ gv.last_error }}</p>{% endif %}
+    {{ tdee_form(c.person_id, gv.use_tdee) }}
     <div class="dz-row">
       <form method="post" action="garmin/{{ c.person_id }}/sync"><button class="dz-btn" type="submit">{{ icon('refresh') }} Synchronizuj teraz</button></form>
       <form method="post" action="garmin/{{ c.person_id }}/disconnect"><button class="dz-btn dz-btn--ghost" type="submit">{{ icon('unlink') }} Rozłącz</button></form>
@@ -29,6 +37,7 @@
     <p class="dz-err" role="alert">Klucz do odnowienia — Garmin odrzucił obecny klucz.{% if gv.last_error %} ({{ gv.last_error }}){% endif %}</p>
     <p class="dz-sub">Dni z danymi: <span class="dz-num">{{ gv.count }}</span></p>
     {{ key_form(c.person_id) }}
+    {{ tdee_form(c.person_id, gv.use_tdee) }}
     <form method="post" action="garmin/{{ c.person_id }}/disconnect" class="dz-row"><button class="dz-btn dz-btn--ghost" type="submit">{{ icon('unlink') }} Rozłącz</button></form>
   {% else %}
     <p class="dz-sub">Połącz konto, aby bilans uwzględniał kalorie spalone wg zegarka.</p>

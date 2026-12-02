@@ -90,6 +90,7 @@ class Card:
     suggestion: int | None = None
     bmr_label: str = "Mifflin"
     body_age_days: int | None = None
+    tdee_days: int | None = None
     body_chart: str = ""
     history_chart: str = ""
     body_rows: list[tuple[str, BodyRow]] = field(default_factory=list)
@@ -131,6 +132,7 @@ def build_card(store: Store, settings: Settings, person_id: int) -> Card:
         card.macros = target.macros
         card.bmr_label = "Katch-McArdle" if target.bmr_formula == "katch" else "Mifflin"
         card.body_age_days = target.body_age_days
+        card.tdee_days = target.tdee_days
         # Baza = kcal automatyczny: po „Zastosuj” (override) ta sama propozycja znika zamiast się kumulować.
         proposal = kcal_suggestion(profile.goal, profile.pace_kg_week, target.auto_kcal, card.trend)
         card.suggestion = None if proposal == target.kcal else proposal

@@ -190,6 +190,26 @@ def test_gap_of_90_days_is_capped_at_30(svc: GarminService, fake: FakeGarmin, cl
     assert _start_param(fake) == (date.fromtimestamp(NOW + 90 * DAY) - timedelta(days=30)).isoformat()
 
 
+# --- przełącznik TDEE ------------------------------------------------------------------------------
+
+
+def test_use_tdee_default_and_switch(svc: GarminService) -> None:
+    assert svc.view(PID).use_tdee is True
+    assert svc.set_use_tdee(PID, False) == Outcome("tdee_off")
+    assert svc.view(PID).use_tdee is False
+    assert svc.view(2).use_tdee is True
+    assert svc.set_use_tdee(PID, True) == Outcome("tdee_on")
+    assert svc.view(PID).use_tdee is True
+
+
+def test_use_tdee_off_survives_reconnect(svc: GarminService) -> None:
+    _linked(svc)
+    svc.set_use_tdee(PID, False)
+    svc.disconnect(PID)
+    _linked(svc)
+    assert svc.view(PID).use_tdee is False
+
+
 # --- odłączenie i wyścigi --------------------------------------------------------------------------
 
 

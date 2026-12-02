@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Literal
 
 from . import nutrition
@@ -14,6 +14,13 @@ BODY_MAX_AGE_DAYS = 14
 SUGGESTION_THRESHOLD_KG_WEEK = 0.25
 KCAL_MIN, KCAL_MAX = 800, 6000  # zakres celu kcal (ręczny i proponowany)
 FAT_PCT_RANGE = (3.0, 60.0)  # wiarygodny % tłuszczu; poza zakresem (np. brak impedancji) → Mifflin
+GARMIN_WINDOW_DAYS = 14  # okno średniego TDEE z Garmina: dni sprzed dzisiaj
+GARMIN_MIN_DAYS = 10  # tyle pełnych dni w oknie, by Garmin zastąpił BMR × PAL
+
+
+def tdee_off_key(person_id: int) -> str:
+    """Klucz ``meta`` przełącznika TDEE z Garmina: ``"1"`` = wyłączony, brak albo ``""`` = włączony."""
+    return f"garmin_tdee_off:{person_id}"
 
 
 @dataclass(frozen=True)
@@ -27,10 +34,22 @@ class PersonTarget:
     carb_g: int
     bmr_formula: Literal["katch", "mifflin"] = "mifflin"
     body_age_days: int | None = None
+    tdee_source: Literal["garmin", "pal"] = "pal"
+    tdee_days: int | None = None
 
     @property
     def macros(self) -> nutrition.Macros:
         return nutrition.Macros(self.protein_g, self.fat_g, self.carb_g)
+
+
+def _garmin_totals(store: Store, person_id: int, today: date) -> list[int]:
+    """Spalone kcal z pełnych dni okna; pusto bez konta albo przy wyłączonym przełączniku."""
+    if store.garmin_account(person_id) is None or store.get_meta(tdee_off_key(person_id)) == "1":
+        return []
+    days = store.activity_days(
+        person_id, today - timedelta(days=GARMIN_WINDOW_DAYS), today - timedelta(days=1)
+    )
+    return [d.total_kcal for d in days if d.complete and d.wellness and d.total_kcal and d.total_kcal > 0]
 
 
 def person_targets(
@@ -39,6 +58,7 @@ def person_targets(
     """Cele osoby albo ``None``, gdy brak profilu lub wagi. ``settings`` zarezerwowane na przyszłe opcje.
 
     BMR liczony wg Katch-McArdle, gdy najnowszy pomiar składu ma ≤ 14 dni; inaczej Mifflin-St Jeor.
+    TDEE to średnia z Garmina, gdy w ostatnich 14 dniach jest ≥ 10 pełnych dni; inaczej BMR × PAL.
     """
     del settings
     profile = store.profile(person_id)
@@ -55,12 +75,29 @@ def person_targets(
         if age <= BODY_MAX_AGE_DAYS:
             bmr = nutrition.bmr_katch(weight * (1 - body.fat_pct / 100))
             formula, body_age = "katch", age
-    total = nutrition.tdee(bmr, profile.pal_level)
+    totals = _garmin_totals(store, person_id, today)
+    source: Literal["garmin", "pal"] = "pal"
+    tdee_days: int | None = None
+    if len(totals) >= GARMIN_MIN_DAYS:
+        total: float = round(sum(totals) / len(totals))
+        source, tdee_days = "garmin", len(totals)
+    else:
+        total = nutrition.tdee(bmr, profile.pal_level)
     auto = nutrition.target_kcal(total, profile.goal, profile.pace_kg_week)
     kcal = profile.kcal_override or round(auto)
     m = nutrition.macros(kcal, weight, profile.goal, profile.protein_g_kg, profile.fat_pct)
     return PersonTarget(
-        round(bmr), round(total), round(auto), kcal, m.protein_g, m.fat_g, m.carb_g, formula, body_age
+        round(bmr),
+        round(total),
+        round(auto),
+        kcal,
+        m.protein_g,
+        m.fat_g,
+        m.carb_g,
+        formula,
+        body_age,
+        source,
+        tdee_days,
     )
 
 

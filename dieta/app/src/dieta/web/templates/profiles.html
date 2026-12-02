@@ -12,6 +12,7 @@
   {% if p.kcal_override %}<p class="dz-sub">Ręczny cel (wyliczony: <span class="dz-num">{{ c.auto_kcal }}</span> kcal)</p>{% endif %}
   <p class="dz-sub">{{ goal_labels[p.goal] }} · BMR <span class="dz-num">{{ c.bmr }}</span> · TDEE <span class="dz-num">{{ c.tdee }}</span> · waga <span class="dz-num">{{ '%.1f'|format(c.weight) }}</span> kg</p>
   <p class="dz-sub">BMR: {{ c.bmr_label }}{% if c.body_age_days is not none %} · pomiar składu sprzed {{ c.body_age_days }} dni{% endif %}</p>
+  {% if c.tdee_days %}<p class="dz-sub">TDEE: Garmin, średnia 14 dni ({{ c.tdee_days }} dni)</p>{% endif %}
   {% set m = c.macros %}
   {% set mt = m.protein_g * 4 + m.carb_g * 4 + m.fat_g * 9 %}
   <div class="dz-macro" aria-hidden="true">

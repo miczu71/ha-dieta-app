@@ -24,6 +24,8 @@ BANNERS: dict[str, tuple[str, str]] = {
     "reconnect": ("alert", "Klucz do odnowienia — wklej nowy."),
     "not_connected": ("alert", "Konto Garmin nie jest połączone."),
     "disconnected": ("status", "Konto Garmin rozłączone (historia dni zostaje)."),
+    "tdee_on": ("status", "Cel liczony z TDEE Garmina (gdy jest dość danych)."),
+    "tdee_off": ("status", "Cel liczony z aktywności w profilu (BMR × PAL)."),
 }
 
 
@@ -80,5 +82,10 @@ def make_garmin_router(service: GarminService) -> APIRouter:
     async def disconnect(person_id: int) -> Response:
         _person(person_id)
         return _redirect(person_id, await asyncio.to_thread(service.disconnect, person_id))
+
+    @router.post("/garmin/{person_id}/tdee")
+    async def tdee(person_id: int, use_tdee: str = Form("")) -> Response:
+        _person(person_id)
+        return _redirect(person_id, await asyncio.to_thread(service.set_use_tdee, person_id, bool(use_tdee)))
 
     return router

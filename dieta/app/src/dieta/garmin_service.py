@@ -15,6 +15,7 @@ from typing import Literal
 
 from . import garmin
 from .store import ActivityDay, GarminAccount, Store
+from .targets import tdee_off_key
 
 WINDOW_DAYS = 30
 TOKEN_MARGIN_S = 60
@@ -46,6 +47,7 @@ class GarminView:
     last_sync_ts: int | None
     last_error: str | None
     count: int
+    use_tdee: bool
 
 
 def _start_day(today: date, last_sync_ts: int | None) -> date:
@@ -76,6 +78,7 @@ class GarminService:
             last_sync_ts=acc.last_sync_ts if acc else None,
             last_error=acc.last_error if acc else None,
             count=len(self._store.activity_days(person_id, date.min, date.max)),
+            use_tdee=self._store.get_meta(tdee_off_key(person_id)) != "1",
         )
 
     # --- pomocnicze ----------------------------------------------------------------------------
@@ -185,6 +188,10 @@ class GarminService:
         except _Detached:
             return Outcome("not_connected")
         return Outcome("ok", len(rows))
+
+    def set_use_tdee(self, person_id: int, on: bool) -> Outcome:
+        self._store.set_meta(tdee_off_key(person_id), "" if on else "1")
+        return Outcome("tdee_on" if on else "tdee_off")
 
     def disconnect(self, person_id: int) -> Outcome:
         self._store.delete_garmin_account(person_id)  # dni aktywności zostają jako historia
