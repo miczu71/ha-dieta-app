@@ -1,0 +1,38 @@
+{# Sekcja „Konto Garmin” jednej osoby. Dane: c (karta), garmin_views[c.person_id] (GarminView — bez klucza i tokenu). #}
+{% macro icon(name) -%}
+<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+{%- if name == 'link' %}<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+{%- elif name == 'refresh' %}<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>
+{%- else %}<path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"/><line x1="8" x2="8" y1="2" y2="5"/><line x1="2" x2="5" y1="8" y2="8"/><line x1="16" x2="16" y1="19" y2="22"/><line x1="19" x2="22" y1="16" y2="16"/>
+{%- endif %}</svg>
+{%- endmacro %}
+{% macro key_form(pid) %}
+<form method="post" action="garmin/{{ pid }}/connect" class="dz-form" autocomplete="off">
+  <label>Klucz Personal API Token<input type="password" name="api_key" autocomplete="off" required></label>
+  <button class="dz-btn" type="submit">{{ icon('link') }} Połącz</button>
+</form>
+<p class="dz-note">Klucz utworzysz na connect.garmin.com → Ustawienia → Personal API Token (ważny od 30 dni do roku). Dane pobierane co godzinę.</p>
+{% endmacro %}
+{% set gv = garmin_views[c.person_id] %}
+{% set gb = garmin_banner if garmin_banner and garmin_banner.pid == c.person_id else none %}
+<details class="dz-details"{% if gb or gv.status == 'reconnect' %} open{% endif %}>
+  <summary>Konto Garmin</summary>
+  {% if gb %}<p class="{{ 'dz-err' if gb.kind == 'alert' else 'dz-note' }}" role="{{ gb.kind }}">{{ gb.text }}</p>{% endif %}
+  {% if gv.status == 'linked' %}
+    <p class="dz-sub">Połączono. Dni z danymi: <span class="dz-num">{{ gv.count }}</span>{% if gv.last_sync_ts %} · ostatnia synchronizacja: {{ fmt_ts(gv.last_sync_ts) }}{% endif %}</p>
+    {% if gv.last_error %}<p class="dz-err" role="alert">Ostatni błąd: {{ gv.last_error }}</p>{% endif %}
+    <div class="dz-row">
+      <form method="post" action="garmin/{{ c.person_id }}/sync"><button class="dz-btn" type="submit">{{ icon('refresh') }} Synchronizuj teraz</button></form>
+      <form method="post" action="garmin/{{ c.person_id }}/disconnect"><button class="dz-btn dz-btn--ghost" type="submit">{{ icon('unlink') }} Rozłącz</button></form>
+    </div>
+  {% elif gv.status == 'reconnect' %}
+    <p class="dz-err" role="alert">Klucz do odnowienia — Garmin odrzucił obecny klucz.{% if gv.last_error %} ({{ gv.last_error }}){% endif %}</p>
+    <p class="dz-sub">Dni z danymi: <span class="dz-num">{{ gv.count }}</span></p>
+    {{ key_form(c.person_id) }}
+    <form method="post" action="garmin/{{ c.person_id }}/disconnect" class="dz-row"><button class="dz-btn dz-btn--ghost" type="submit">{{ icon('unlink') }} Rozłącz</button></form>
+  {% else %}
+    <p class="dz-sub">Połącz konto, aby bilans uwzględniał kalorie spalone wg zegarka.</p>
+    {% if gv.count > 0 %}<p class="dz-sub">Zapisanych dni: <span class="dz-num">{{ gv.count }}</span></p>{% endif %}
+    {{ key_form(c.person_id) }}
+  {% endif %}
+</details>

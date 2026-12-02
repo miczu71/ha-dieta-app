@@ -34,7 +34,7 @@
     {% endif %}
     <form method="post" action="zepp/{{ c.person_id }}/disconnect" class="dz-row"><button class="dz-btn dz-btn--ghost" type="submit">{{ icon('unlink') }} Rozłącz</button></form>
   {% elif zv.status == 'linked' %}
-    <p class="dz-sub">Połączono. Pomiarów: <span class="dz-num">{{ zv.count }}</span>{% if zv.last_sync_ts %} · ostatnia synchronizacja: {{ zepp_time(zv.last_sync_ts) }}{% endif %}</p>
+    <p class="dz-sub">Połączono. Pomiarów: <span class="dz-num">{{ zv.count }}</span>{% if zv.last_sync_ts %} · ostatnia synchronizacja: {{ fmt_ts(zv.last_sync_ts) }}{% endif %}</p>
     {% if zv.last_error %}<p class="dz-err" role="alert">Ostatni błąd: {{ zv.last_error }}</p>{% endif %}
     <div class="dz-row">
       <form method="post" action="zepp/{{ c.person_id }}/sync"><button class="dz-btn" type="submit">{{ icon('refresh') }} Synchronizuj teraz</button></form>

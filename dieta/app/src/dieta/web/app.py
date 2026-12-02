@@ -14,7 +14,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Literal, cast
 
-from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi import FastAPI, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -22,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import garmin, nutrition, push, zepp
 from ..cookidoo_push import CookidooPusher
-from ..garmin_service import GarminService
+from ..garmin_service import GarminService, GarminView
 from ..garmin_sync import start as start_garmin_sync
 from ..names import person_name, validate_name
 from ..pipeline import CrawlRunner, cookidoo_client_factory, default_crawl_runner
@@ -36,6 +36,8 @@ from ..zepp_sync import start as start_zepp_sync
 from .catalog import make_catalog_router
 from .chart import body_chart, weight_chart
 from .dzis import make_dzis_router
+from .garmin import banner as garmin_banner
+from .garmin import make_garmin_router
 from .kupujemy import SyncRunner, default_runner, make_router, seconds_until
 from .lista import make_lista_router
 from .plan import make_plan_router
@@ -209,6 +211,7 @@ def create_app(
     app.include_router(make_lista_router(settings, store, templates))
     if settings.zepp_enabled:
         app.include_router(make_zepp_router(zepp_service))
+    app.include_router(make_garmin_router(garmin_service))
 
     @app.middleware("http")
     async def no_store(request: Request, call_next):  # type: ignore[no-untyped-def]
@@ -222,13 +225,21 @@ def create_app(
         return {"status": "ok"}
 
     @app.get("/")
-    async def index(request: Request, error: str = "", zepp: str = "", n: str = "", p: str = "") -> Response:
-        def load() -> tuple[list[Card], dict[int, ZeppView] | None]:
+    async def index(
+        request: Request,
+        error: str = "",
+        zepp: str = "",
+        garmin_code: str = Query("", alias="garmin"),
+        n: str = "",
+        p: str = "",
+    ) -> Response:
+        def load() -> tuple[list[Card], dict[int, ZeppView] | None, dict[int, GarminView]]:
             cards = [build_card(store, settings, pid) for pid in PERSON_IDS]
             views = {pid: zepp_service.view(pid) for pid in PERSON_IDS} if settings.zepp_enabled else None
-            return cards, views
+            garmin_views = {pid: garmin_service.view(pid) for pid in PERSON_IDS}
+            return cards, views, garmin_views
 
-        cards, zepp_views = await run_in_threadpool(load)
+        cards, zepp_views, garmin_views = await run_in_threadpool(load)
         return templates.TemplateResponse(
             request,
             "profiles.html",
@@ -246,7 +257,9 @@ def create_app(
                 "root": "",
                 "zepp_views": zepp_views,
                 "zepp_banner": zepp_banner(zepp, n, p) if settings.zepp_enabled else None,
-                "zepp_time": lambda ts: datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M"),
+                "garmin_views": garmin_views,
+                "garmin_banner": garmin_banner(garmin_code, n, p),
+                "fmt_ts": lambda ts: datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M"),
             },
         )
 
