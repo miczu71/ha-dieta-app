@@ -20,8 +20,10 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
-from .. import nutrition, push, zepp
+from .. import garmin, nutrition, push, zepp
 from ..cookidoo_push import CookidooPusher
+from ..garmin_service import GarminService
+from ..garmin_sync import start as start_garmin_sync
 from ..names import person_name, validate_name
 from ..pipeline import CrawlRunner, cookidoo_client_factory, default_crawl_runner
 from ..plan_service import monday, plan_config
@@ -162,10 +164,15 @@ def create_app(
     crawl_runner: CrawlRunner | None = None,
     zepp_http: zepp.Http | None = None,
     zepp_now: Callable[[], int] | None = None,
+    garmin_http: garmin.Http | None = None,
+    garmin_now: Callable[[], float] | None = None,
     cookidoo_pusher: CookidooPusher | None = None,
 ) -> FastAPI:
     store = Store(settings.db_path)
     zepp_service = ZeppService(store, http=zepp_http or zepp.default_http, now=zepp_now or time.time)
+    garmin_service = GarminService(
+        store, http=garmin_http or garmin.default_http, now=garmin_now or time.time
+    )
     runner = sync_runner or default_runner(settings, store)
     crawler = crawl_runner or default_crawl_runner(settings, store)
     pusher = cookidoo_pusher or CookidooPusher(store, settings, cookidoo_client_factory(settings, store))
@@ -181,6 +188,7 @@ def create_app(
             zepp_task = start_zepp_sync(zepp_service, store, settings)
             if zepp_task is not None:
                 tasks.append(zepp_task)
+            tasks.append(start_garmin_sync(garmin_service, store, settings))
         try:
             yield
         finally:
