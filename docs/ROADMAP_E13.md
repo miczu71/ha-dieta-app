@@ -105,3 +105,8 @@ Odłączenie konta w UI wyłącza wpływ na TDEE bez wydania.
   `last_error`; import fakerów między modułami testów.
 - Następny: **E13e** (`docs/PLAN_E13e.md`: `web/garmin.py` + `_garmin.html`; `GarminService.view/connect/sync/disconnect`,
   kody `ok|bad_key|rate_limited|error|reconnect|not_connected|disconnected`; router potrzebuje `garmin_service` z `create_app`).
+- 2026-12-02: **E13e ZROBIONE** (`bbd383c`, plan `docs/PLAN_E13e.md`): `web/garmin.py`, `_garmin.html`, `zepp_time` → `fmt_ts`;
+  verifier APPROVE; 1226 testów, ruff i mypy czyste. Niewypchnięte. Drobne do wydania: `test_secrets_never_leak`
+  w `test_web_garmin.py` obejmuje tylko `ok`/`bad_key` (dodać `reconnect` i błąd sync); UI obejrzeć w przeglądarce.
+- Następny: **E13f** (`docs/PLAN_E13f.md`: TDEE z Garmina w `targets.py`; `sonnet-worker` + `verifier`; w profilu
+  checkbox „Używaj TDEE z Garmina”, domyślnie wł.; tylko gdy konto istnieje i dni z `wellness`).
