@@ -10,11 +10,12 @@ import logging
 from datetime import date
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, BackgroundTasks, Form, Request
 from fastapi.responses import RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from .. import plan_service as svc
+from ..cookidoo_push import CookidooPusher
 from ..planner import SLOTS
 from ..settings import Settings
 from ..shopping import plan_cost
@@ -28,6 +29,7 @@ MAX_WARNINGS = 5
 MAX_WARNING_CHARS = 200
 MODES = {"los": "random", "polubione": "liked"}
 ZAKRESY = ("sesja", "dzien")
+NOTICE_COOKIDOO_CLEANUP = "cookidoo_cleanup"
 
 NOTICE_TEXT = {
     svc.NOTICE_GENERATED: "Plan wygenerowany. Sprawdź bilans dnia i zatwierdź, gdy pasuje.",
@@ -42,11 +44,14 @@ NOTICE_TEXT = {
     svc.NOTICE_SWAPPED: "Wymieniono.",
     svc.NOTICE_UNCHANGED: "Plan bez zmian.",
     svc.NOTICE_NOT_FOUND: "Nie znaleziono pozycji planu.",
+    NOTICE_COOKIDOO_CLEANUP: "Nie ma czego cofnąć w planie; usuwam pozycje Diety z Cookidoo.",
     "bad": "Nieprawidłowe żądanie, nic nie zmieniono.",
 }
 
 
-def make_plan_router(settings: Settings, store: Store, templates: Jinja2Templates) -> APIRouter:
+def make_plan_router(
+    settings: Settings, store: Store, templates: Jinja2Templates, pusher: CookidooPusher
+) -> APIRouter:
     router = APIRouter()
 
     def go(week: date, notice: str = "", warnings: tuple[str, ...] = ()) -> Response:
@@ -87,6 +92,7 @@ def make_plan_router(settings: Settings, store: Store, templates: Jinja2Template
                 "page_title": "Plan",
                 "root": "",
                 "v": view,
+                "cookidoo": pusher.status(week),
                 "notice_text": NOTICE_TEXT.get(notice, ""),
                 "warnings": [x[:MAX_WARNING_CHARS] for x in warnings[:MAX_WARNINGS]],
                 "modes": MODES,
@@ -103,9 +109,12 @@ def make_plan_router(settings: Settings, store: Store, templates: Jinja2Template
         return go(week, out.notice, out.warnings)
 
     @router.post("/plan/zatwierdz")
-    def approve(tydzien: str = Form("")) -> Response:
+    def approve(background: BackgroundTasks, tydzien: str = Form("")) -> Response:
         week = week_of(tydzien)
-        return go(week, svc.approve(store, week).notice)
+        notice = svc.approve(store, week).notice
+        if notice == svc.NOTICE_APPROVED:
+            background.add_task(pusher.submit(week, push=True))
+        return go(week, notice)
 
     @router.post("/plan/wymien")
     def swap(
@@ -130,8 +139,20 @@ def make_plan_router(settings: Settings, store: Store, templates: Jinja2Template
         return go(week, out.notice, out.warnings)
 
     @router.post("/plan/cofnij")
-    def undo(tydzien: str = Form("")) -> Response:
+    def undo(background: BackgroundTasks, tydzien: str = Form("")) -> Response:
         week = week_of(tydzien)
-        return go(week, svc.undo(store, week).notice)
+        notice = svc.undo(store, week).notice
+        if notice == svc.NOTICE_UNDONE:  # sync sam wypchnie tylko przywrócony plan zatwierdzony
+            background.add_task(pusher.submit(week, push=True))
+        elif notice == svc.NOTICE_NOTHING_TO_UNDO and pusher.enabled and pusher.has_removable(week):
+            background.add_task(pusher.submit(week, push=False))
+            notice = NOTICE_COOKIDOO_CLEANUP
+        return go(week, notice)
+
+    @router.post("/plan/cookidoo")
+    def resend(background: BackgroundTasks, tydzien: str = Form("")) -> Response:
+        week = week_of(tydzien)
+        background.add_task(pusher.submit(week, push=True))
+        return go(week)
 
     return router

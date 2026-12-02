@@ -74,6 +74,26 @@
 </section>
 {% endif %}
 
+{% if cookidoo %}
+{% if cookidoo.state == 'sending' %}
+<p class="dz-sub" role="status">Wysyłam do Cookidoo… odśwież za chwilę.</p>
+{% elif cookidoo.state == 'error' %}
+<p class="dz-err" role="alert">Nie zapisano do Cookidoo: {{ cookidoo.message }}</p>
+{% elif cookidoo.state == 'pending' %}
+<p class="dz-sub" role="status">Ten plan nie jest jeszcze w Cookidoo.</p>
+{% elif cookidoo.state == 'stale' %}
+<p class="dz-sub" role="status">W Cookidoo została poprzednia wersja planu. Zatwierdź, żeby ją zaktualizować.</p>
+{% else %}
+<p class="dz-ok" role="status">Plan jest w Cookidoo.</p>
+{% endif %}
+{% if cookidoo.state in ('error', 'pending') %}
+<form method="post" action="plan/cookidoo">
+  <input type="hidden" name="tydzien" value="{{ v.week_start.isoformat() }}">
+  <button class="dz-btn dz-btn--ghost" type="submit">Wyślij ponownie</button>
+</form>
+{% endif %}
+{% endif %}
+
 {% if v.plan is none %}
 <p class="dz-sub">Brak planu na ten tydzień.</p>
 {% endif %}

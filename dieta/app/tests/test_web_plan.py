@@ -1,13 +1,18 @@
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
+from test_cookidoo_push import FakeCloud
 
+from dieta.cookidoo_push import CookidooPusher
+from dieta.match import DEFAULT_BASICS
 from dieta.settings import Settings
 from dieta.sources.base import RawIngredient, Recipe
-from dieta.store import Profile, RecipeMeta, Store
+from dieta.sources.cookidoo import URL_PREFIX
+from dieta.store import NewPlanMeal, NewPlanSession, Profile, RecipeMeta, Store
 from dieta.web.app import create_app
 from dieta.zakupy_client import Purchase
 
@@ -279,3 +284,130 @@ def test_session_chip_without_coverage_shows_dash(tmp_path: Path, monkeypatch: p
     assert resp.status_code == 200
     assert "sesja —" in resp.text
     assert "w tym: paragony 50%" in resp.text
+
+
+def _cloud_client(tmp_path: Path) -> tuple[TestClient, Store, FakeCloud]:
+    s = Settings(
+        data_dir=tmp_path,
+        log_level="info",
+        dev=True,
+        cookidoo_email="osoba@example.org",
+        cookidoo_password="haslo-testowe",
+    )
+    store = Store(s.db_path)
+    cloud = FakeCloud()
+    pusher = CookidooPusher(store, s, cloud, today=lambda: date.fromisoformat(WEEK))
+    app = create_app(s, sync_runner=lambda: 0, crawl_runner=lambda src: {}, cookidoo_pusher=pusher)
+    _demo(store)
+    n = 0
+    for category, base in (("lunch", 380.0), ("dinner", 420.0), ("breakfast", 300.0)):
+        for i in range(4):
+            n += 1
+            url = f"{URL_PREFIX}r{n}"
+            recipe = replace(
+                _recipe(f"c{category}{i}", f"Cook {category} {i}", base),
+                source="cookidoo",
+                source_id=url,
+                url=url,
+            )
+            store.upsert_recipe(recipe, RecipeMeta(category, 3, True, "rule"))
+    # tylko Cookidoo w puli, żeby kalendarz na pewno miał wpisy
+    for row in store.recipes({}, DEFAULT_BASICS):
+        if row.source != "cookidoo":
+            store.set_flag(row.id, "dismissed")
+    store.link_recipe_ingredient("ryż", "ryż", "dry")
+    return TestClient(app, follow_redirects=False), store, cloud
+
+
+def test_approve_sends_plan_to_cookidoo(tmp_path: Path) -> None:
+    client, store, cloud = _cloud_client(tmp_path)
+    client.post("/plan/generuj", data={"tydzien": WEEK})
+    assert cloud.opened == 0
+    assert "Ten plan nie jest jeszcze w Cookidoo" not in client.get(f"/plan?tydzien={WEEK}").text
+    resp = client.post("/plan/zatwierdz", data={"tydzien": WEEK})
+    assert _location(resp)["notice"] == ["approved"]
+    plan = store.plan(date.fromisoformat(WEEK))
+    assert plan is not None
+    sessions = store.plan_sessions(plan.id)
+    assert sum(len(v) for v in cloud.calendar.values()) == len(sessions) > 0
+    assert set(cloud.calendar) == {date.fromisoformat(WEEK) + timedelta(days=s.start_day) for s in sessions}
+    assert len(cloud.items) == 1
+    assert "Plan jest w Cookidoo." in client.get(f"/plan?tydzien={WEEK}").text
+
+
+def test_generate_and_swap_send_nothing_and_show_stale_banner(tmp_path: Path) -> None:
+    client, store, cloud = _cloud_client(tmp_path)
+    _approved_plan(client)
+    before = list(cloud.calls)
+    plan = store.plan(date.fromisoformat(WEEK))
+    assert plan is not None
+    session = store.plan_sessions(plan.id)[0]
+    client.post(
+        "/plan/wymien", data={"tydzien": WEEK, "zakres": "sesja", "tryb": "los", "id": str(session.id)}
+    )
+    # zmiana zatwierdzonego planu (jak po udanej wymianie): tylko baner, bez wysyłki
+    sessions = store.plan_sessions(plan.id)
+    index = {s.id: i for i, s in enumerate(sessions)}
+    store.replace_plan_contents(
+        plan.id,
+        [NewPlanSession(s.slot, s.recipe_id, s.start_day, s.days) for s in sessions[1:]],
+        [
+            NewPlanMeal(m.day, m.slot, index[m.session_id] - 1, m.p1_portions, m.p2_portions)
+            for m in store.plan_meals(plan.id)
+            if index[m.session_id] > 0
+        ],
+    )
+    page = client.get(f"/plan?tydzien={WEEK}").text
+    assert "Ten plan nie jest jeszcze w Cookidoo." in page and "Wyślij ponownie" in page
+    client.post("/plan/generuj", data={"tydzien": WEEK, "potwierdz": "1"})
+    assert cloud.calls == before
+    assert "W Cookidoo została poprzednia wersja planu." in client.get(f"/plan?tydzien={WEEK}").text
+
+
+def test_undo_restoring_approved_plan_pushes_again(tmp_path: Path) -> None:
+    client, _, cloud = _cloud_client(tmp_path)
+    _approved_plan(client)
+    client.post("/plan/generuj", data={"tydzien": WEEK, "potwierdz": "1"})
+    opened = cloud.opened
+    resp = client.post("/plan/cofnij", data={"tydzien": WEEK})
+    assert _location(resp)["notice"] == ["undone"]
+    assert cloud.opened == opened + 1
+    assert "Plan jest w Cookidoo." in client.get(f"/plan?tydzien={WEEK}").text
+
+
+def test_undo_with_nothing_to_undo_removes_our_entries(tmp_path: Path) -> None:
+    client, store, cloud = _cloud_client(tmp_path)
+    cloud.items = {"obcy": "Mleko"}
+    _approved_plan(client)
+    resp = client.post("/plan/cofnij", data={"tydzien": WEEK})
+    notice = _location(resp)["notice"][0]
+    assert cloud.items == {"obcy": "Mleko"}
+    assert not any(cloud.calendar.values())
+    assert store.cookidoo_pushes(date.fromisoformat(WEEK)) == []
+    page = client.get(f"/plan?tydzien={WEEK}&notice={notice}").text
+    assert "Nie ma czego cofnąć w planie; usuwam pozycje Diety z Cookidoo." in page
+    resp = client.post("/plan/cofnij", data={"tydzien": WEEK})
+    assert _location(resp)["notice"] == ["nothing_to_undo"]
+
+
+def test_cookidoo_error_is_shown_and_resend_works(tmp_path: Path) -> None:
+    client, _, cloud = _cloud_client(tmp_path)
+    cloud.fail = {"calendar_week": 1}
+    client.post("/plan/generuj", data={"tydzien": WEEK})
+    resp = client.post("/plan/zatwierdz", data={"tydzien": WEEK})
+    assert resp.status_code == 303
+    page = client.get(f"/plan?tydzien={WEEK}").text
+    assert "Nie zapisano do Cookidoo: Cookidoo: bezpieczny komunikat" in page
+    assert 'action="plan/cookidoo"' in page and "Wyślij ponownie" in page
+    resp = client.post("/plan/cookidoo", data={"tydzien": WEEK})
+    assert resp.status_code == 303
+    assert resp.headers["location"] == f"../plan?tydzien={WEEK}"
+    assert "Plan jest w Cookidoo." in client.get(f"/plan?tydzien={WEEK}").text
+
+
+def test_without_cookidoo_login_no_banner_and_default_pusher_is_idle(tmp_path: Path) -> None:
+    client, store = _client(tmp_path)
+    _demo(store)
+    _approved_plan(client)
+    assert client.post("/plan/cookidoo", data={"tydzien": WEEK}).status_code == 303
+    assert "Cookidoo" not in client.get(f"/plan?tydzien={WEEK}").text

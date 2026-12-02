@@ -21,6 +21,8 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
 from .. import nutrition, push, zepp
+from ..cookidoo import CookidooClient
+from ..cookidoo_push import CookidooPusher
 from ..names import person_name, validate_name
 from ..pipeline import CrawlRunner, default_crawl_runner
 from ..plan_service import monday, plan_config
@@ -154,6 +156,15 @@ async def _nightly(settings: Settings, runner: SyncRunner, crawl_runner: CrawlRu
             log.warning("nocny crawl katalogu zakończony błędem: %s", type(exc).__name__)
 
 
+def default_cookidoo_pusher(settings: Settings, store: Store) -> CookidooPusher:
+    """Prawdziwy zapis do Cookidoo: nowy klient (i sesja) na każdy sync."""
+
+    def client() -> CookidooClient:
+        return CookidooClient(store, settings.cookidoo_email, settings.cookidoo_password, today=date.today())
+
+    return CookidooPusher(store, settings, client)
+
+
 def create_app(
     settings: Settings,
     *,
@@ -161,11 +172,13 @@ def create_app(
     crawl_runner: CrawlRunner | None = None,
     zepp_http: zepp.Http | None = None,
     zepp_now: Callable[[], int] | None = None,
+    cookidoo_pusher: CookidooPusher | None = None,
 ) -> FastAPI:
     store = Store(settings.db_path)
     zepp_service = ZeppService(store, http=zepp_http or zepp.default_http, now=zepp_now or time.time)
     runner = sync_runner or default_runner(settings, store)
     crawler = crawl_runner or default_crawl_runner(settings, store)
+    pusher = cookidoo_pusher or default_cookidoo_pusher(settings, store)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -193,7 +206,7 @@ def create_app(
     app.mount("/static", StaticFiles(directory=str(WEB_DIR / "static")), name="static")
     app.include_router(make_router(settings, store, templates, runner))
     app.include_router(make_catalog_router(settings, store, templates, crawler))
-    app.include_router(make_plan_router(settings, store, templates))
+    app.include_router(make_plan_router(settings, store, templates, pusher))
     app.include_router(make_dzis_router(settings, store, templates))
     app.include_router(make_lista_router(settings, store, templates))
     if settings.zepp_enabled:

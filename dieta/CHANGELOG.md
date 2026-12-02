@@ -7,6 +7,7 @@
 - Opcja `cookidoo_min_per_week` (domyślnie 3, 0 = wyłączone): planer dobiera co najmniej tyle posiłków z Cookidoo, o ile pasują kcal i znajomość; wymiany nie schodzą poniżej minimum, gdy jest zamiennik.
 - Nieudane logowanie: komunikat w Katalogu, kolejna próba następnego dnia albo po restarcie add-onu.
 - Przepis, którego nie udaje się pobrać, idzie na koniec kolejki, a po 3 różnych dniach z błędem jest pomijany na 30 dni. Błąd części listowania nie kasuje reszty listy.
+- „Zatwierdź” zapisuje przepisy z Cookidoo do kalendarza „Mój tydzień”, a składniki do kupienia jako dodatkowe pozycje listy zakupów; ponowne zatwierdzenie i „Cofnij” aktualizują tylko wpisy dodane przez Dietę. Po wygenerowaniu i wymianie ekran Plan pokazuje baner, a po błędzie przycisk „Wyślij ponownie”.
 - Migracja bazy v14 (kopia `dieta.db.pre-v14` przed migracją).
 
 ## 0.7.0 — własne posiłki i przekąski

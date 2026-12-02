@@ -316,6 +316,27 @@ def plan_cost(store: Store, settings: Settings, week_start: date, today: date | 
     )
 
 
+def format_num(value: float) -> str:
+    """Liczba z przecinkiem bez zbędnych zer: 900.0 → „900”, 12.5 → „12,5”."""
+    return f"{value:.1f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
+def line_title(name: str) -> str:
+    return name[:1].upper() + name[1:]
+
+
+def line_qty(line: ShoppingLine) -> str | None:
+    """Ilość pozycji jak na ekranie Lista; None = nieznana."""
+    if line.grams is None:
+        return None
+    parts = [f"{format_num(line.grams)} g"]
+    if line.pieces:
+        parts.append(f"≈ {format_num(line.pieces)} szt.")
+    if line.packs and line.pack_g:
+        parts.append(f"≈ {line.packs} op. po {format_num(line.pack_g)} g")
+    return " · ".join(parts)
+
+
 def _empty(week_start: date, notice: Notice) -> ShoppingList:
     return ShoppingList(week_start, notice, (), (), (), 0.0, 0.0)
 

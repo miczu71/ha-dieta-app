@@ -59,6 +59,13 @@ class SearchResult:
     recipes: list[Item]
 
 
+@dataclass
+class Day:
+    id: str
+    recipes: list[Item]
+    customer_recipe_ids: list[str]
+
+
 class Fake:
     """Fabryka i API w jednym; ``login_errors``/``query_errors`` są zużywane po kolei (None = sukces)."""
 
@@ -75,6 +82,9 @@ class Fake:
         self.search_args: list[dict[str, Any]] = []
         self.loops: set[int] = set()
         self.on_update: Any = None
+        self.calendar_days: list[Day] = []
+        self.additional: list[Item] = []
+        self.writes: list[tuple[Any, ...]] = []
 
     async def factory(self, email: str, password: str, on_update: Any) -> tuple[Any, Any]:
         self.created += 1
@@ -131,6 +141,31 @@ class Fake:
     async def get_managed_collections(self, page: int) -> list[Collection]:
         self._query(f"managed:{page}")
         return [Collection([Chapter([Item(f"r{100 + page}")]), Chapter([Item("r200")])])]
+
+    async def get_recipes_in_calendar_week(self, day: date) -> list[Day]:
+        self._query(f"week:{day.isoformat()}")
+        return self.calendar_days
+
+    async def add_recipes_to_calendar(self, day: date, recipe_ids: list[str]) -> None:
+        self._query("calendar_add")
+        self.writes.append(("add", day, recipe_ids))
+
+    async def remove_recipe_from_calendar(self, day: date, recipe_id: str) -> None:
+        self._query("calendar_remove")
+        self.writes.append(("remove", day, recipe_id))
+
+    async def get_additional_items(self) -> list[Item]:
+        self._query("items")
+        return self.additional
+
+    async def add_additional_items(self, names: list[str]) -> list[Item]:
+        self._query("add_items")
+        self.writes.append(("add_items", names))
+        return [Item(f"i{n}") for n in range(len(names))]
+
+    async def remove_additional_items(self, ids: list[str]) -> None:
+        self._query("remove_items")
+        self.writes.append(("remove_items", ids))
 
 
 class Time:
@@ -435,3 +470,44 @@ def test_default_api_builds_polish_client_without_network() -> None:
             await close()
 
     assert asyncio.run(build()) == "pl"
+
+
+def test_calendar_week_maps_days_to_recipe_ids(store: Store) -> None:
+    fake = Fake()
+    fake.calendar_days = [Day("2026-12-03", [Item("r1")], ["c1"]), Day("2026-12-04", [], [])]
+    with _client(store, fake) as client:
+        found = client.calendar_week(date(2026, 12, 3))
+    assert found == {date(2026, 12, 3): {"r1", "c1"}, date(2026, 12, 4): set()}
+    assert fake.calls == ["login", "week:2026-12-03"]
+
+
+def test_calendar_week_with_unreadable_day_id_is_an_error(store: Store) -> None:
+    fake = Fake()
+    fake.calendar_days = [Day("czwartek", [Item("r1")], [])]
+    with _client(store, fake) as client, pytest.raises(CookidooError, match="ValueError"):
+        client.calendar_week(date(2026, 12, 3))
+
+
+def test_calendar_and_item_writes(store: Store) -> None:
+    fake = Fake()
+    fake.additional = [Item("a"), Item("b")]
+    with _client(store, fake) as client:
+        client.calendar_add(date(2026, 12, 3), ["r1", "r2"])
+        client.calendar_remove(date(2026, 12, 3), "r1")
+        assert client.item_ids() == {"a", "b"}
+        assert client.add_items(["Ryż", "Sól"]) == ["i0", "i1"]
+        client.remove_items(["a"])
+    assert fake.writes == [
+        ("add", date(2026, 12, 3), ["r1", "r2"]),
+        ("remove", date(2026, 12, 3), "r1"),
+        ("add_items", ["Ryż", "Sól"]),
+        ("remove_items", ["a"]),
+    ]
+
+
+def test_write_error_is_safe(store: Store) -> None:
+    fake = Fake()
+    fake.query_errors = [CookidooRequestException(f"{SENTINEL}-url")]
+    with _client(store, fake) as client, pytest.raises(CookidooError) as caught:
+        client.add_items(["Ryż"])
+    assert SENTINEL not in str(caught.value)

@@ -145,6 +145,48 @@ class CookidooClient:
 
         return self._call("szczegóły przepisu", op)
 
+    # --- kalendarz „Mój tydzień” i dodatkowe pozycje listy zakupów (zapis tylko z ``cookidoo_push``) ------
+
+    def calendar_week(self, day: date) -> dict[date, set[str]]:
+        async def op(api: Any) -> dict[date, set[str]]:
+            return {
+                date.fromisoformat(d.id): {str(r.id) for r in d.recipes}
+                | {str(i) for i in d.customer_recipe_ids}
+                for d in await api.get_recipes_in_calendar_week(day)
+            }
+
+        return self._call("odczyt kalendarza", op)
+
+    def calendar_add(self, day: date, recipe_ids: list[str]) -> None:
+        async def op(api: Any) -> None:
+            await api.add_recipes_to_calendar(day, recipe_ids)
+
+        self._call("dodanie do kalendarza", op)
+
+    def calendar_remove(self, day: date, recipe_id: str) -> None:
+        async def op(api: Any) -> None:
+            await api.remove_recipe_from_calendar(day, recipe_id)
+
+        self._call("usunięcie z kalendarza", op)
+
+    def item_ids(self) -> set[str]:
+        async def op(api: Any) -> set[str]:
+            return {str(i.id) for i in await api.get_additional_items()}
+
+        return self._call("odczyt listy zakupów", op)
+
+    def add_items(self, names: list[str]) -> list[str]:
+        async def op(api: Any) -> list[str]:
+            return [str(i.id) for i in await api.add_additional_items(names)]
+
+        return self._call("dodanie pozycji zakupów", op)
+
+    def remove_items(self, ids: list[str]) -> None:
+        async def op(api: Any) -> None:
+            await api.remove_additional_items(ids)
+
+        self._call("usunięcie pozycji zakupów", op)
+
     def _collection_ids(self, count: str, get: str, action: str, on_error: OnError | None) -> list[str]:
         async def count_pages(api: Any) -> int:
             _, pages = await getattr(api, count)()

@@ -407,6 +407,18 @@ class CookidooAccount:
 
 
 @dataclass(frozen=True)
+class CookidooPush:
+    """Wpis zapisany przez Dietę w Cookidoo; tylko takie wolno nam potem usuwać."""
+
+    id: int
+    week_start: str
+    kind: Literal["calendar", "item"]
+    cookidoo_id: str  # id przepisu (calendar) albo pozycji listy (item)
+    recipe_id: str | None
+    day: str | None  # kolumna ``date`` (ISO), tylko calendar
+
+
+@dataclass(frozen=True)
 class BodyRow:
     ts: int
     source: str
@@ -875,6 +887,37 @@ class Store:
         """Zdejmuje blokadę logowania na dziś (status i komunikat zostają do udanego logowania)."""
         with closing(self._connect()) as conn, conn:
             conn.execute("UPDATE cookidoo_account SET blocked_day = NULL WHERE id = 1")
+
+    # --- Cookidoo: nasze wpisy (migracja v14) ---
+
+    def cookidoo_pushes(self, week_start: date) -> list[CookidooPush]:
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT id, week_start, kind, cookidoo_id, recipe_id, date FROM cookidoo_push "
+                "WHERE week_start = ? ORDER BY id",
+                (week_start.isoformat(),),
+            ).fetchall()
+        return [CookidooPush(*r) for r in rows]
+
+    def add_cookidoo_push(
+        self,
+        week_start: date,
+        kind: Literal["calendar", "item"],
+        cookidoo_id: str,
+        *,
+        recipe_id: str | None = None,
+        day: date | None = None,
+    ) -> None:
+        with closing(self._connect()) as conn, conn:
+            conn.execute(
+                "INSERT INTO cookidoo_push (week_start, kind, cookidoo_id, recipe_id, date) "
+                "VALUES (?,?,?,?,?)",
+                (week_start.isoformat(), kind, cookidoo_id, recipe_id, day.isoformat() if day else None),
+            )
+
+    def delete_cookidoo_push(self, ids: Iterable[int]) -> None:
+        with closing(self._connect()) as conn, conn:
+            conn.executemany("DELETE FROM cookidoo_push WHERE id = ?", [(i,) for i in ids])
 
     # --- Zepp: konto i pomiary ciała (migracja v12) ---
 

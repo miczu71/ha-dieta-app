@@ -45,28 +45,9 @@ SOURCE_LABEL = {
 TODO_COUNT_NOTICE = re.compile(r"todo_(ok|partial)-(\d+)-(\d+)", re.ASCII)
 
 
-def _num(value: float) -> str:
-    """Liczba z przecinkiem bez zbędnych zer: 900.0 → „900”, 12.5 → „12,5”."""
-    return f"{value:.1f}".rstrip("0").rstrip(".").replace(".", ",")
-
-
-def _title(name: str) -> str:
-    return name[:1].upper() + name[1:]
-
-
-def _qty(line: sh.ShoppingLine) -> str:
-    if line.grams is None:
-        return "ilość nieznana"
-    parts = [f"{_num(line.grams)} g"]
-    if line.pieces:
-        parts.append(f"≈ {_num(line.pieces)} szt.")
-    if line.packs and line.pack_g:
-        parts.append(f"≈ {line.packs} op. po {_num(line.pack_g)} g")
-    return " · ".join(parts)
-
-
 def _item_text(line: sh.ShoppingLine) -> str:
-    return f"{_title(line.name)} — {_num(line.grams)} g" if line.grams is not None else _title(line.name)
+    title = sh.line_title(line.name)
+    return f"{title} — {sh.format_num(line.grams)} g" if line.grams is not None else title
 
 
 def _short_date(value: str | None) -> str | None:
@@ -127,8 +108,8 @@ def make_lista_router(settings: Settings, store: Store, templates: Jinja2Templat
 
     def row(line: sh.ShoppingLine, states: dict[str, set[int]]) -> dict[str, object]:
         return {
-            "title": _title(line.name),
-            "qty": _qty(line),
+            "title": sh.line_title(line.name),
+            "qty": sh.line_qty(line) or "ilość nieznana",
             "cost": line.cost,
             "priced": line.priced,
             "source_label": SOURCE_LABEL.get(line.source or "") if line.priced else None,
