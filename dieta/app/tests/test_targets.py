@@ -321,3 +321,27 @@ def test_build_card_sets_tdee_days(tmp_path: Path) -> None:
     store.upsert_activity_days(1, [replace(d, day=d.day + shift) for d in map(_day, range(1, 12))])
     card = build_card(store, _settings(tmp_path), 1)
     assert (card.tdee_days, card.tdee) == (11, 2500)
+
+
+@pytest.mark.parametrize(
+    ("garmin", "gap", "shown"),
+    [(True, 30, False), (True, -49, False), (True, 50, True), (True, -50, True), (False, 30, True)],
+)
+def test_build_card_hides_small_suggestion_only_for_garmin(
+    tmp_path: Path, garmin: bool, gap: int, shown: bool
+) -> None:
+    store = Store(tmp_path / "d.db")
+    store.save_profile(_profile(1))
+    today = date.today()
+    for back in range(20, -1, -1):
+        store.add_weight(1, today - timedelta(days=back), 70.0)
+    if garmin:
+        store.save_garmin_account(_account())
+        shift = today - TODAY
+        store.upsert_activity_days(1, [replace(d, day=d.day + shift) for d in map(_day, range(1, 12))])
+    first = build_card(store, _settings(tmp_path), 1)
+    assert (first.tdee_days is not None) is garmin
+    proposal = first.suggestion
+    assert proposal is not None
+    store.save_profile(_profile(1, kcal_override=proposal + gap))
+    assert build_card(store, _settings(tmp_path), 1).suggestion == (proposal if shown else None)

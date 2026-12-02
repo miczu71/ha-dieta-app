@@ -1,6 +1,7 @@
 """Testy klienta Garmin. Cały ruch sieciowy jest fałszywy (szew: parametr ``http``); dane syntetyczne."""
 
 import base64
+import http.client
 import io
 import json
 import urllib.error
@@ -427,6 +428,19 @@ def test_default_http_oversized_response(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(garmin, "_OPENER", _Opener(_Resp(200, b"x" * 5_000_001)))
     with pytest.raises(GarminError, match="odpowiedź za duża"):
         garmin.default_http("GET", "https://personal.connectapi.garmin.com/x")
+
+
+@pytest.mark.parametrize("exc", [http.client.IncompleteRead(b"x"), ConnectionResetError()])
+def test_default_http_broken_error_body_keeps_status(monkeypatch: pytest.MonkeyPatch, exc: Exception) -> None:
+    class _Broken(io.BytesIO):
+        def read(self, size: int | None = -1) -> bytes:
+            raise exc
+
+    err = urllib.error.HTTPError(
+        "https://personal.connectapi.garmin.com/x", 401, "err", _headers(), _Broken()
+    )
+    monkeypatch.setattr(garmin, "_OPENER", _Opener(err))
+    assert garmin.default_http("GET", "https://personal.connectapi.garmin.com/x") == HttpResult(401, "")
 
 
 def test_default_http_oversized_error_body(monkeypatch: pytest.MonkeyPatch) -> None:

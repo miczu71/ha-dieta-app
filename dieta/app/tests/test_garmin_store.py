@@ -163,3 +163,18 @@ def test_invalid_person_raises_value_error(tmp_path: Path, person_id: int) -> No
         store.upsert_activity_days(person_id, [])
     with pytest.raises(ValueError):
         store.activity_days(person_id, day, day)
+
+
+def test_activity_day_count_only_days_with_watch_data(tmp_path: Path) -> None:
+    store = Store(tmp_path / "d.db")
+    store.upsert_activity_days(
+        1,
+        [
+            _day(date(2026, 12, 1)),
+            _day(date(2026, 12, 2), wellness=False),
+            _day(date(2026, 12, 3), total_kcal=None),
+            _day(date(2026, 12, 4), total_kcal=0),
+        ],
+    )
+    assert store.activity_day_count(1) == 1
+    assert store.activity_day_count(2) == 0

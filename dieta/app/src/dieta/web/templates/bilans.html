@@ -52,7 +52,7 @@
           <span class="dz-num">—</span>
           {% else %}
           <span class="dz-num">{{ t.burned_kcal }}</span>
-          <p class="dz-sub dz-num">różnica {{ diff(t.eaten_kcal - t.burned_kcal) }}</p>
+          {% if t.eaten_kcal > 0 %}<p class="dz-sub dz-num">różnica {{ diff(t.eaten_kcal - t.burned_kcal) }}</p>{% endif %}
           {% endif %}
         </td>
         {% endif %}

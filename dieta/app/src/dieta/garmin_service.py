@@ -50,11 +50,12 @@ class GarminView:
     use_tdee: bool
 
 
-def _start_day(today: date, last_sync_ts: int | None) -> date:
-    if last_sync_ts is None:
-        return today - timedelta(days=WINDOW_DAYS)
-    last_day = date.fromtimestamp(last_sync_ts) - timedelta(days=1)
-    return max(today - timedelta(days=WINDOW_DAYS), min(today - timedelta(days=2), last_day))
+def _is_complete(day: date, data_until: str | None, today: date) -> bool:
+    """Dzień sprzed dziś, którego dane sięgają końca doby (23:59 albo później)."""
+    until = garmin.parse_data_until(data_until)
+    if day >= today or until is None:
+        return False
+    return until[0] > day or (until[0] == day and until[1] >= "23:59")
 
 
 class GarminService:
@@ -150,7 +151,7 @@ class GarminService:
             return Outcome("reconnect")
         now_ts = self._now()
         today = date.fromtimestamp(now_ts)
-        start = _start_day(today, acc.last_sync_ts)
+        start = today - timedelta(days=WINDOW_DAYS)
         try:
             days = self._fetch(person_id, acc, start, today)
         except _Detached:
@@ -173,7 +174,7 @@ class GarminService:
                 active_minutes=d.active_minutes,
                 wellness=d.wellness,
                 data_until=d.data_until,
-                complete=date.fromisoformat(d.date) < today,
+                complete=_is_complete(date.fromisoformat(d.date), d.data_until, today),
                 synced_ts=synced,
             )
             for d in days

@@ -34,6 +34,10 @@ TIMEOUT_S = 20
 MAX_BYTES = 5_000_000
 
 _ISO_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+# ``data_until``: ``2030-01-02T00:00:00.0``, bywa też ze spacją i strefą (``2030-01-01 23:00 +01``)
+_DATA_UNTIL = re.compile(
+    r"(\d{4}-\d{2}-\d{2})[T ]((?:[01]\d|2[0-3]):[0-5]\d)(?::\d{2}(?:\.\d+)?)?\s*(?:Z|[+-]\d{2}(?::?\d{2})?)?"
+)
 
 
 class GarminError(Exception):
@@ -75,6 +79,17 @@ class GarminDay:
     data_until: str | None  # wellnessChronology.endTimestampLocal, napis bez zmian
 
 
+def parse_data_until(value: str | None) -> tuple[date, str] | None:
+    """Data i godzina ``HH:MM`` z ``GarminDay.data_until``; None dla braku i nierozpoznanego napisu."""
+    match = _DATA_UNTIL.fullmatch(value or "")
+    if match is None:
+        return None
+    try:
+        return date.fromisoformat(match[1]), match[2]
+    except ValueError:
+        return None
+
+
 # --- warstwa sieciowa -------------------------------------------------------------------------------
 
 
@@ -109,7 +124,7 @@ def default_http(
         except ResponseTooLarge:
             exc.close()
             raise GarminError("odpowiedź za duża") from None
-        except OSError:
+        except (OSError, http.client.HTTPException):
             text = ""
         result = HttpResult(exc.code, text)
         exc.close()

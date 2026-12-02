@@ -19,8 +19,24 @@ def jwt(exp: int) -> str:
 
 
 def summaries(days: list[date]) -> HttpResult:
-    data = [{"calendarDate": d.isoformat(), "calories": {"burnedTotal": 2000}, "steps": {}} for d in days]
+    data = [
+        {
+            "calendarDate": d.isoformat(),
+            "calories": {"burnedTotal": 2000},
+            "steps": {},
+            "includesWellnessData": True,
+            "wellnessChronology": {"endTimestampLocal": _end_of_data(d)},
+        }
+        for d in days
+    ]
     return HttpResult(200, json.dumps({"data": data}))
+
+
+def _end_of_data(day: date) -> str:
+    """Zamknięty dzień kończy się następną północą, trwający godziną ostatnich danych."""
+    if day < date.fromtimestamp(NOW):
+        return f"{(day + timedelta(days=1)).isoformat()}T00:00:00.0"
+    return f"{day.isoformat()}T18:09:00.0"
 
 
 class Clock:

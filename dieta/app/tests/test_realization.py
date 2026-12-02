@@ -405,3 +405,19 @@ def test_garmin_week_sums_only_closed_days_with_data(tmp_path: Path) -> None:
     assert week.eaten_kcal == 2100.0
     past = rz.day_log(store, settings, tuesday, TODAY).people[0]
     assert past is not None and (past.burned_kcal, past.burned_partial) == (1500, True)
+
+
+def test_garmin_week_difference_skips_days_without_eaten(tmp_path: Path) -> None:
+    store, settings = _setup(tmp_path)
+    _link(store)
+    tuesday = WEEK + timedelta(days=1)
+    rz.mark(store, settings, tuesday, 1, "dinner", "substitute", TODAY, name="Pizza", kcal=700.0)
+    store.upsert_activity_days(1, [_activity(WEEK, 2400)])
+    week = rz.week_balance(store, settings, WEEK, TODAY).people[0]
+    assert week is not None
+    assert week.days[0].burned_kcal == 2400
+    assert (week.burned_kcal, week.burned_eaten_kcal, week.burned_days) == (None, 0, 0)
+    store.upsert_activity_days(1, [_activity(tuesday, 2000)])
+    week = rz.week_balance(store, settings, WEEK, TODAY).people[0]
+    assert week is not None
+    assert (week.burned_kcal, week.burned_eaten_kcal, week.burned_days) == (2000, 700.0, 1)

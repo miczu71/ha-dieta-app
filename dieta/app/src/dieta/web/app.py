@@ -47,6 +47,7 @@ from .zepp import make_zepp_router
 log = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).parent
+GARMIN_SUGGESTION_MIN_KCAL = 50
 GOAL_LABELS = {"lose": "Redukcja", "maintain": "Utrzymanie", "gain": "Masa"}
 PAL_LABELS = {
     1: "siedzący (1,2)",
@@ -135,7 +136,9 @@ def build_card(store: Store, settings: Settings, person_id: int) -> Card:
         card.tdee_days = target.tdee_days
         # Baza = kcal automatyczny: po „Zastosuj” (override) ta sama propozycja znika zamiast się kumulować.
         proposal = kcal_suggestion(profile.goal, profile.pace_kg_week, target.auto_kcal, card.trend)
-        card.suggestion = None if proposal == target.kcal else proposal
+        # TDEE z Garmina zmienia się co dzień: drobne różnice to szum, nie propozycja.
+        min_diff = GARMIN_SUGGESTION_MIN_KCAL if target.tdee_source == "garmin" else 1
+        card.suggestion = None if proposal is None or abs(proposal - target.kcal) < min_diff else proposal
     body_rows = store.body_measurements(person_id)
     if body_rows:
         card.body_chart = body_chart(body_rows)

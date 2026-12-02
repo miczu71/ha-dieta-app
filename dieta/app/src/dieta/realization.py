@@ -8,12 +8,12 @@ do wpisu; przekąski leżą osobno i tylko dodają się do bilansu.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 from . import planner
+from .garmin import parse_data_until
 from .names import person_name
 from .plan_service import DAY_NAMES, candidates_for, frozen_setup, monday, plan_config
 from .settings import Settings
@@ -42,10 +42,6 @@ MAX_NAME_CHARS = 80
 MAX_KCAL = 5000.0
 MAX_MACRO = 1000.0
 SNACK_SLOT = "przekaska"  # przekąska: wpis poza slotami planu
-# ``data_until`` z Garmina: ``2030-01-02T23:59:00``, bywa też ze spacją i strefą (``2030-01-01 23:00 +01``)
-_DATA_UNTIL = re.compile(
-    r"\d{4}-\d{2}-\d{2}[T ]((?:[01]\d|2[0-3]):[0-5]\d)(?::\d{2}(?:\.\d+)?)?\s*(?:Z|[+-]\d{2}(?::?\d{2})?)?"
-)
 
 
 @dataclass(frozen=True)
@@ -137,7 +133,7 @@ class PersonWeek:
     unanswered: int
     leftover_portions: float
     garmin: bool = False  # osoba ma konto Garmin
-    burned_kcal: int | None = None  # suma dni z ``burned_kcal``; None = żadnego
+    burned_kcal: int | None = None  # suma dni z ``burned_kcal`` i zjedzonym > 0; None = żadnego
     burned_eaten_kcal: float = 0.0  # zjedzone tylko z tych samych dni
     burned_days: int = 0
 
@@ -382,8 +378,8 @@ def _activity(store: Store, person_id: int, start: date, end: date) -> dict[date
 
 
 def _until_time(data_until: str | None) -> str | None:
-    match = _DATA_UNTIL.fullmatch(data_until or "")
-    return None if match is None else match[1]
+    until = parse_data_until(data_until)
+    return None if until is None else until[1]
 
 
 def _with_burned(person: PersonDayLog, activity: ActivityDay | None) -> PersonDayLog:
@@ -556,7 +552,9 @@ def week_balance(store: Store, settings: Settings, week_start: date, today: date
             )
             for i, d in enumerate(dates)
         )
-        burned = [(t.burned_kcal, t.eaten_kcal) for t in days if t.burned_kcal is not None]
+        burned = [  # dzień bez wpisów to nie deficyt
+            (t.burned_kcal, t.eaten_kcal) for t in days if t.burned_kcal is not None and t.eaten_kcal > 0
+        ]
         people.append(
             PersonWeek(
                 person_name(store, settings, pid),

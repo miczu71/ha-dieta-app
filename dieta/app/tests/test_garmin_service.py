@@ -1,5 +1,6 @@
 """Testy serwisu Garmin: fałszywy ``http`` i zegar, bez sieci i sleep. Dane syntetyczne."""
 
+import json
 import logging
 from datetime import date, timedelta
 from pathlib import Path
@@ -117,28 +118,66 @@ def test_401_after_fresh_exchange_means_reconnect(svc: GarminService, store: Sto
 # --- zakres dni -------------------------------------------------------------------------------------
 
 
-def _start_param(fake: FakeGarmin) -> str:
-    return fake.queries[-1]["startDate"]
-
-
-def test_fresh_last_sync_fetches_three_days(svc: GarminService, fake: FakeGarmin) -> None:
+@pytest.mark.parametrize("later_days", [0, 10, 90])
+def test_sync_always_fetches_30_days_back(
+    svc: GarminService, fake: FakeGarmin, clock: Clock, later_days: int
+) -> None:
     _linked(svc)
+    clock.t = NOW + later_days * DAY
+    before = len(fake.queries)
     assert svc.sync(PID).code == "ok"
-    assert _start_param(fake) == (date.fromtimestamp(NOW) - timedelta(days=2)).isoformat()
+    today = date.fromtimestamp(NOW + later_days * DAY)
+    start = (today - timedelta(days=30)).isoformat()
+    assert fake.queries[before:] == [{"startDate": start, "endDate": today.isoformat()}]
 
 
-def test_gap_of_10_days_closes_the_gap(svc: GarminService, fake: FakeGarmin, clock: Clock) -> None:
-    _linked(svc)
-    clock.t = NOW + 10 * DAY
-    assert svc.sync(PID).code == "ok"
-    assert _start_param(fake) == (date.fromtimestamp(NOW + 10 * DAY) - timedelta(days=11)).isoformat()
+# --- dzień pełny ------------------------------------------------------------------------------------
 
 
-def test_gap_of_90_days_is_capped_at_30(svc: GarminService, fake: FakeGarmin, clock: Clock) -> None:
-    _linked(svc)
-    clock.t = NOW + 90 * DAY
-    assert svc.sync(PID).code == "ok"
-    assert _start_param(fake) == (date.fromtimestamp(NOW + 90 * DAY) - timedelta(days=30)).isoformat()
+def _one_day(day: date, until: str | None) -> HttpResult:
+    row = {"calendarDate": day.isoformat(), "wellnessChronology": {"endTimestampLocal": until}}
+    return HttpResult(200, json.dumps({"data": [row]}))
+
+
+@pytest.mark.parametrize(
+    ("offset", "time", "complete"),
+    [
+        (1, "T00:00:00.0", True),
+        (1, " 00:00 +01", True),
+        (1, "T01:00:00Z", True),
+        (0, "T23:59:00", True),
+        (0, " 23:59", True),
+        (0, "T23:58:59", False),
+        (0, "T18:09:00.0", False),
+        (-1, "T23:59:00", False),
+    ],
+)
+def test_past_day_is_complete_only_when_data_reaches_its_end(
+    svc: GarminService, store: Store, fake: FakeGarmin, offset: int, time: str, complete: bool
+) -> None:
+    day = date.fromtimestamp(NOW) - timedelta(days=3)
+    fake.summary_res = [_one_day(day, (day + timedelta(days=offset)).isoformat() + time)]
+    assert svc.connect(PID, KEY).code == "ok"
+    [row] = store.activity_days(PID, date.min, date.max)
+    assert row.complete is complete
+
+
+@pytest.mark.parametrize("until", [None, "", "smiec", "23:59", "2999-13-40T23:59:00", "2999-01-01T99:00"])
+def test_past_day_without_readable_end_is_incomplete(
+    svc: GarminService, store: Store, fake: FakeGarmin, until: str | None
+) -> None:
+    fake.summary_res = [_one_day(date.fromtimestamp(NOW) - timedelta(days=3), until)]
+    assert svc.connect(PID, KEY).code == "ok"
+    [row] = store.activity_days(PID, date.min, date.max)
+    assert row.complete is False
+
+
+def test_today_is_never_complete(svc: GarminService, store: Store, fake: FakeGarmin) -> None:
+    today = date.fromtimestamp(NOW)
+    fake.summary_res = [_one_day(today, f"{(today + timedelta(days=1)).isoformat()}T00:00:00.0")]
+    assert svc.connect(PID, KEY).code == "ok"
+    [row] = store.activity_days(PID, date.min, date.max)
+    assert row.complete is False
 
 
 # --- przełącznik TDEE ------------------------------------------------------------------------------

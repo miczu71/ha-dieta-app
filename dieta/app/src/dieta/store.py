@@ -1121,8 +1121,9 @@ class Store:
         return result
 
     def activity_day_count(self, person_id: int) -> int:
+        """Dni z danymi (jak ``ActivityDay.burned_kcal``): zegarek noszony i suma > 0."""
         _check_person(person_id)
-        sql = "SELECT COUNT(*) FROM activity_day WHERE person_id = ?"
+        sql = "SELECT COUNT(*) FROM activity_day WHERE person_id = ? AND wellness = 1 AND total_kcal > 0"
         with closing(self._connect()) as conn:
             return int(conn.execute(sql, (person_id,)).fetchone()[0])
 

@@ -1120,3 +1120,27 @@ def test_described_ingredient_name_is_escaped(tmp_path: Path, monkeypatch: pytes
     data = _open(client, "breakfast")
     page = _describe(client, data, "</textarea><script>" + "x" * 300)
     assert "&lt;/textarea&gt;" in page.text and "<script>" not in page.text
+
+
+@pytest.mark.parametrize("back", [0, 3])
+def test_dzis_without_eaten_shows_burned_but_no_difference(tmp_path: Path, back: int) -> None:
+    client, store = _client(tmp_path)
+    _demo(store)
+    _link(store)
+    day = date.today() - timedelta(days=back)
+    row = ActivityDay(day, 2100, None, None, 4000, 30, True, None, back > 0, 0)
+    store.upsert_activity_days(1, [row])
+    text = " ".join(client.get(f"/dzis?dzien={day.isoformat()}").text.split())
+    assert "Spalone wg Garmina: 2100 kcal · kroki: 4000 · aktywność: 30 min</p>" in text
+    assert "zjedzone − spalone" not in text
+
+
+def test_bilans_day_without_eaten_has_no_difference(tmp_path: Path) -> None:
+    client, store = _client(tmp_path)
+    _demo(store)
+    _link(store)
+    week = _week() - timedelta(days=7)
+    store.upsert_activity_days(1, [_activity(week, 2400)])
+    rows = _bilans_rows(client.get(f"/bilans?tydzien={week.isoformat()}").text)
+    assert rows[list(rows)[1]][1] == "2400"
+    assert rows["Tydzień"][1] == "—"
