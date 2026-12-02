@@ -75,8 +75,14 @@ Kopia planu → `docs/ROADMAP_E11.md` w repo i commit docs. Potem C0: instrukcja
 Na każdym etapie: ruff, mypy i pytest w `dieta/app`, verifier ACCEPT. Na żywo po wydaniu: punkty z sekcji „Wydanie” oraz logi add-onu bez wyjątków przez SSH `docker logs`.
 
 ## Stan
+**C2 ZROBIONE 2026-12-02** (`e3223b6`, plan `docs/PLAN_E11_C2.md`): `cookidoo_min_per_week` (3, 0 = wył.; liczone
+posiłki dzień × slot; działa tylko przy źródle `cookidoo` i loginie). ruff/mypy czyste, 1065 testów jednym
+przebiegiem, verifier APPROVE. Niewydane i niezapushowane. Następny: **C3** (`docs/PLAN_E11_C3.md` do napisania).
+Do sprawdzenia na żywo przy wydaniu: czy `storage_days` przepisów Cookidoo wystarcza na długość sesji (kandydat
+krótszy niż blok nie jest dobierany → ostrzeżenie o brakującym minimum).
+
 C0 zaliczone, **C1 ZROBIONE 2026-12-02** (`5946ac2` + poprawka jednostek kcal), niewydane i niezapushowane.
-Następny: **C2** (`docs/PLAN_E11_C2.md`). Wydanie 0.8.0 dopiero po C3 (bez bumpu wersji w etapach).
+Wydanie 0.8.0 dopiero po C3 (bez bumpu wersji w etapach).
 
 C1 — weryfikacja: 1048 testów jednym przebiegiem, ruff/mypy czyste, verifier REJECT (błąd `parse` nie liczony) →
 poprawione; po poprawce jednostek tylko testy Cookidoo (69). Na żywo (odczyt, tymczasowa baza): `list_urls`
