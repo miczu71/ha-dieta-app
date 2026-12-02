@@ -80,3 +80,14 @@ Odłączenie konta w UI wyłącza wpływ na TDEE bez wydania.
 
 ## Stan
 - 2026-12-02: plan zatwierdzony. E13a: sonda `~/dev/garmin-spike/probe.py` gotowa, czeka na klucz od osoby 1.
+- 2026-12-02: **E13a ZROBIONE — GO** (sonda na żywym koncie osoby 1). Nadpisuje wcześniejsze założenia o API:
+  - zły klucz → HTTP 401; wymiana klucza → 200, token JWT ważny 24 h (claim `exp`).
+  - `dailysummaries` zwraca obiekt `{"data": [ ... ]}`; zakresy 14/30/180/365 dni → 200, wszystkie dni z kcal.
+  - Pola dnia: `calendarDate`, `calories.burnedResting|burnedActive|burnedTotal`, `movement.steps.value`,
+    `intensityMinutes.moderate|vigorous`, `includesWellnessData`, `wellnessChronology.endTimestampLocal`.
+  - Dzień bieżący cząstkowy (spoczynkowe też rosną; pełne spoczynkowe ≈ stałe). `endTimestampLocal` = „dane do HH:MM”.
+  - W 365 dniach brak dni bez `includesWellnessData`; mimo to do średniej brać tylko dni z `true`.
+  - Pole daty wygaśnięcia klucza: w claimach tokenu nie szukane dalej; wystarcza reakcja na 401.
+- Do E13c: w `activity_day` dodać `data_until` (TEXT) i `wellness` (INTEGER).
+- Dane z sondy to prawdziwe dane zdrowotne: fixture testowy w repo tylko z wartościami syntetycznymi.
+- Następny: E13b (najpierw `docs/PLAN_E13b.md` z sekcją Wykonawca; E13b–E13e można pogrupować wg skilla `roadmap`).
