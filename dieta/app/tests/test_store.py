@@ -105,7 +105,7 @@ def test_migration_from_empty_file_sets_user_version(tmp_path: Path) -> None:
     assert not path.exists()
     Store(path)
     with sqlite3.connect(path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 14
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 15
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"profile", "weight"} <= tables
 
@@ -120,7 +120,7 @@ def test_reopen_keeps_data_and_does_not_remigrate(tmp_path: Path) -> None:
     assert second.profile(1) == _profile()
     assert second.latest_weight(1) == 82.2
     with sqlite3.connect(path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 14
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 15
 
 
 def test_creates_missing_parent_directories(tmp_path: Path) -> None:
@@ -162,7 +162,7 @@ def test_migration_v12_to_v13_keeps_data_adds_tables_and_backs_up(tmp_path: Path
     store = Store(path)
 
     with sqlite3.connect(path) as check:
-        assert check.execute("PRAGMA user_version").fetchone()[0] == 14
+        assert check.execute("PRAGMA user_version").fetchone()[0] == 15
         tables = {row[0] for row in check.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert OWN_TABLES <= tables
     assert store.latest_weight(1) == 80.0
@@ -184,7 +184,7 @@ def test_migration_v13_to_v14_adds_cookidoo_tables_and_backs_up(tmp_path: Path) 
     store = Store(path)
 
     with sqlite3.connect(path) as check:
-        assert check.execute("PRAGMA user_version").fetchone()[0] == 14
+        assert check.execute("PRAGMA user_version").fetchone()[0] == 15
         tables = {row[0] for row in check.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert {"cookidoo_account", "cookidoo_push"} <= tables
     assert store.latest_weight(1) == 80.0

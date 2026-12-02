@@ -356,10 +356,25 @@ _MIGRATIONS: list[str] = [
         cookidoo_id TEXT NOT NULL, recipe_id TEXT, date TEXT
     );
     """,
+    # v15 (E13c): konto Garmin i dni aktywności; same nowe tabele.
+    """
+    CREATE TABLE garmin_account (
+        person_id INTEGER PRIMARY KEY CHECK(person_id IN (1,2)),
+        api_key TEXT NOT NULL, token TEXT, token_exp_ts INTEGER,
+        status TEXT NOT NULL CHECK(status IN ('linked','reconnect')),
+        last_sync_ts INTEGER, last_error TEXT
+    );
+    CREATE TABLE activity_day (
+        person_id INTEGER NOT NULL CHECK(person_id IN (1,2)), day TEXT NOT NULL,
+        total_kcal INTEGER, active_kcal INTEGER, bmr_kcal INTEGER, steps INTEGER, active_minutes INTEGER,
+        wellness INTEGER NOT NULL, data_until TEXT, complete INTEGER NOT NULL, synced_ts INTEGER NOT NULL,
+        PRIMARY KEY (person_id, day)
+    );
+    """,
 ]
 # migracje v8 (Frisco), v9 (Biedronka), v10 (nazwy), v11 (data ur.), v12 (Zepp), v13 (własne posiłki),
-# v14 (Cookidoo): kopia bazy przed startem
-BACKUP_BEFORE_VERSIONS = (8, 9, 10, 11, 12, 13, 14)
+# v14 (Cookidoo), v15 (Garmin): kopia bazy przed startem
+BACKUP_BEFORE_VERSIONS = (8, 9, 10, 11, 12, 13, 14, 15)
 
 
 @dataclass(frozen=True)
@@ -396,6 +411,31 @@ class ZeppAccount:
     status: Literal["pending_otp", "linked", "reconnect"]
     last_sync_ts: int | None
     last_error: str | None
+
+
+@dataclass(frozen=True)
+class GarminAccount:
+    person_id: int
+    api_key: str = field(repr=False)
+    token: str | None = field(repr=False)
+    token_exp_ts: int | None
+    status: Literal["linked", "reconnect"]
+    last_sync_ts: int | None
+    last_error: str | None
+
+
+@dataclass(frozen=True)
+class ActivityDay:
+    day: date
+    total_kcal: int | None
+    active_kcal: int | None
+    bmr_kcal: int | None
+    steps: int | None
+    active_minutes: int | None
+    wellness: bool
+    data_until: str | None
+    complete: bool
+    synced_ts: int
 
 
 @dataclass(frozen=True)
@@ -439,6 +479,8 @@ class BodyRow:
 
 _BODY_COLUMNS = tuple(f.name for f in fields(BodyRow))
 _ZEPP_COLUMNS = tuple(f.name for f in fields(ZeppAccount))
+_GARMIN_COLUMNS = tuple(f.name for f in fields(GarminAccount))
+_ACTIVITY_COLUMNS = tuple(f.name for f in fields(ActivityDay))
 _COOKIDOO_COLUMNS = tuple(f.name for f in fields(CookidooAccount))
 
 
@@ -983,6 +1025,95 @@ class Store:
         _check_person(person_id)
         with closing(self._connect()) as conn, conn:
             conn.execute("UPDATE zepp_account SET last_sync_ts = ? WHERE person_id = ?", (ts, person_id))
+
+    # --- Garmin: konto i dni aktywności (migracja v15) ---
+
+    def garmin_account(self, person_id: int) -> GarminAccount | None:
+        _check_person(person_id)
+        sql = f"SELECT {', '.join(_GARMIN_COLUMNS)} FROM garmin_account WHERE person_id = ?"
+        with closing(self._connect()) as conn:
+            row = conn.execute(sql, (person_id,)).fetchone()
+        return None if row is None else GarminAccount(*row)
+
+    def save_garmin_account(self, account: GarminAccount) -> None:
+        _check_person(account.person_id)
+        placeholders = ", ".join("?" * len(_GARMIN_COLUMNS))
+        updates = ", ".join(f"{c} = excluded.{c}" for c in _GARMIN_COLUMNS[1:])
+        sql = (
+            f"INSERT INTO garmin_account ({', '.join(_GARMIN_COLUMNS)}) VALUES ({placeholders}) "
+            f"ON CONFLICT(person_id) DO UPDATE SET {updates}"
+        )
+        values = tuple(getattr(account, c) for c in _GARMIN_COLUMNS)
+        with closing(self._connect()) as conn, conn:
+            conn.execute(sql, values)
+
+    def set_garmin_token(self, person_id: int, token: str | None, exp_ts: int | None) -> None:
+        _check_person(person_id)
+        with closing(self._connect()) as conn, conn:
+            conn.execute(
+                "UPDATE garmin_account SET token = ?, token_exp_ts = ? WHERE person_id = ?",
+                (token, exp_ts, person_id),
+            )
+
+    def set_garmin_status(
+        self, person_id: int, status: Literal["linked", "reconnect"], *, last_error: str | None = None
+    ) -> None:
+        _check_person(person_id)
+        with closing(self._connect()) as conn, conn:
+            conn.execute(
+                "UPDATE garmin_account SET status = ?, last_error = ? WHERE person_id = ?",
+                (status, last_error, person_id),
+            )
+
+    def set_garmin_last_sync(self, person_id: int, ts: int) -> None:
+        _check_person(person_id)
+        with closing(self._connect()) as conn, conn:
+            conn.execute(
+                "UPDATE garmin_account SET last_sync_ts = ?, last_error = NULL WHERE person_id = ?",
+                (ts, person_id),
+            )
+
+    def delete_garmin_account(self, person_id: int) -> None:
+        """Kasuje konto (klucz i token); dni aktywności zostają jako historia."""
+        _check_person(person_id)
+        with closing(self._connect()) as conn, conn:
+            conn.execute("DELETE FROM garmin_account WHERE person_id = ?", (person_id,))
+
+    def upsert_activity_days(self, person_id: int, rows: Sequence[ActivityDay]) -> None:
+        """Jedna transakcja; ten sam (osoba, dzień) nadpisuje wszystkie kolumny."""
+        _check_person(person_id)
+        if not rows:
+            return
+        updates = ", ".join(f"{c} = excluded.{c}" for c in _ACTIVITY_COLUMNS[1:])
+        sql = (
+            f"INSERT INTO activity_day (person_id, {', '.join(_ACTIVITY_COLUMNS)}) "
+            f"VALUES (?, {', '.join('?' * len(_ACTIVITY_COLUMNS))}) "
+            f"ON CONFLICT(person_id, day) DO UPDATE SET {updates}"
+        )
+        values = [
+            (person_id, row.day.isoformat(), *(getattr(row, c) for c in _ACTIVITY_COLUMNS[1:]))
+            for row in rows
+        ]
+        with closing(self._connect()) as conn, conn:
+            conn.executemany(sql, values)
+
+    def activity_days(self, person_id: int, start: date, end: date) -> list[ActivityDay]:
+        """Dni z domkniętego zakresu ``start``..``end``, rosnąco."""
+        _check_person(person_id)
+        sql = (
+            f"SELECT {', '.join(_ACTIVITY_COLUMNS)} FROM activity_day "
+            "WHERE person_id = ? AND day BETWEEN ? AND ? ORDER BY day"
+        )
+        with closing(self._connect()) as conn:
+            rows = conn.execute(sql, (person_id, start.isoformat(), end.isoformat())).fetchall()
+        result = []
+        for row in rows:
+            values = dict(zip(_ACTIVITY_COLUMNS, row, strict=True))
+            values["day"] = date.fromisoformat(values["day"])
+            values["wellness"] = bool(values["wellness"])
+            values["complete"] = bool(values["complete"])
+            result.append(ActivityDay(**values))
+        return result
 
     def add_body_measurements(self, person_id: int, rows: Sequence[BodyRow]) -> int:
         """INSERT OR IGNORE po kluczu (osoba, ts, źródło); zwraca liczbę nowych wierszy."""
