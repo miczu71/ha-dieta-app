@@ -110,4 +110,7 @@ Sonda E14a tylko odczyt.
   zatwierdzenie.”, `submit(push=False)`; verifier APPROVE, 1340 testów, ruff i mypy czyste. Niewypchnięte.
   Do raportu wydania: Zatwierdź→Wymień→Cofnij cofa najpierw wymianę, drugi Cofnij zatwierdzenie (jednokrokowe
   Cofnij); plan sprzed 0.10.0 ze starą migawką szkicu: pierwszy Cofnij cofa też tamtą zmianę (jak w 0.9.0).
-- Następne: E12c → E10-fix → E14b → E14c → wydanie 0.10.0.
+- 2026-12-02: **E12c ZROBIONE** (`dc5ce36`): `is_kids`/`RecipeRow.is_kids`, `build_pool` pomija bez serca, chip
+  „dla dzieci” w Katalogu i szczegółach; verifier APPROVE, 1345 testów, ruff i mypy czyste. Niewypchnięte.
+  Do raportu wydania: przepis BLW już obecny w planie sprzed 0.10.0 zostaje w puli przez `extra_ids` (zamierzone).
+- Następne: E10-fix → E14b → E14c → wydanie 0.10.0.
