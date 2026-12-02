@@ -75,6 +75,12 @@ Kopia planu → `docs/ROADMAP_E11.md` w repo i commit docs. Potem C0: instrukcja
 Na każdym etapie: ruff, mypy i pytest w `dieta/app`, verifier ACCEPT. Na żywo po wydaniu: punkty z sekcji „Wydanie” oraz logi add-onu bez wyjątków przez SSH `docker logs`.
 
 ## Stan
+**C3 ZROBIONE 2026-12-02** (`c244c95`, plan `docs/PLAN_E11_C3.md`): `cookidoo_push.py`, banery w Planie, „Wyślij
+ponownie”. Verifier APPROVE. Następne: simplify → code-review → wydanie 0.8.0.
+Znane, nieblokujące: utracona odpowiedź po udanym dodaniu → duplikat pozycji / osierocony wpis; ten sam przepis
+dodany przez usera po naszym zapisie znika z naszym; nocny crawl i zapis planu bez wspólnej blokady.
+Do sprawdzenia na żywo: format `calendar_week` (id dnia = data ISO, id przepisów) i odpowiedź `add_additional_items`.
+
 **C2 ZROBIONE 2026-12-02** (`e3223b6`, plan `docs/PLAN_E11_C2.md`): `cookidoo_min_per_week` (3, 0 = wył.; liczone
 posiłki dzień × slot; działa tylko przy źródle `cookidoo` i loginie). ruff/mypy czyste, 1065 testów jednym
 przebiegiem, verifier APPROVE. Niewydane i niezapushowane. Następny: **C3** (`docs/PLAN_E11_C3.md` do napisania).
