@@ -59,3 +59,21 @@ def test_e6_options_in_config(config: dict[str, object]) -> None:
     assert config["options"]["cheaper_mode"] is False  # type: ignore[index]
     assert config["schema"]["cheaper_mode"] == "bool"  # type: ignore[index]
     assert config["schema"]["todo_entity"] == "match(^(todo\\.[a-z0-9_]+)?$)?"  # type: ignore[index]
+
+
+def test_cookidoo_options(config: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert config["schema"]["cookidoo_email"] == "str?"  # type: ignore[index]
+    assert config["schema"]["cookidoo_password"] == "password?"  # type: ignore[index]
+    assert config["schema"]["cookidoo_daily_limit"] == "int(1,200)"  # type: ignore[index]
+    assert config["schema"]["sources"] == ["list(respo|lidl|policzona|aniagotuje|cookidoo)"]  # type: ignore[index]
+    options = tmp_path / "options.json"
+    monkeypatch.setenv("DIETA_OPTIONS_PATH", str(options))
+    monkeypatch.setenv("DIETA_DATA_DIR", str(tmp_path))
+    options.write_text(json.dumps({"cookidoo_email": " a@example.org ", "cookidoo_daily_limit": 201}))
+    loaded = load_settings()
+    assert (loaded.cookidoo_email, loaded.cookidoo_daily_limit) == ("a@example.org", 40)
+    assert loaded.cookidoo_configured is False
+    options.write_text(json.dumps({"cookidoo_email": "a@example.org", "cookidoo_password": "SENTINEL"}))
+    loaded = load_settings()
+    assert loaded.cookidoo_configured is True
+    assert "SENTINEL" not in repr(loaded)

@@ -14,7 +14,7 @@ from dieta.dictionary import Durability
 DEFAULT_REFRESH_TIME = "03:30"
 DEFAULT_PUSH_TIME = "07:00"
 DEFAULT_FAMILIAR_THRESHOLD = 50
-KNOWN_SOURCES = ("respo", "lidl", "policzona", "aniagotuje")
+KNOWN_SOURCES = ("respo", "lidl", "policzona", "aniagotuje", "cookidoo")
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DEFAULT_COOK_DAYS = ("sat", "sun", "wed")
 DEFAULT_SLOT_PCT = {
@@ -62,10 +62,17 @@ class Settings:
     cheaper_mode: bool = False
     zepp_enabled: bool = True
     zepp_sync: bool = True
+    cookidoo_email: str = ""
+    cookidoo_password: str = field(default="", repr=False)
+    cookidoo_daily_limit: int = 40
 
     @property
     def db_path(self) -> Path:
         return self.data_dir / "dieta.db"
+
+    @property
+    def cookidoo_configured(self) -> bool:
+        return bool(self.cookidoo_email and self.cookidoo_password)
 
     @property
     def shelf_days(self) -> dict[Durability, int]:
@@ -153,4 +160,7 @@ def load_settings() -> Settings:
         cheaper_mode=options.get("cheaper_mode") is True,
         zepp_enabled=options.get("zepp_enabled") is not False,
         zepp_sync=options.get("zepp_sync") is not False,
+        cookidoo_email=str(options.get("cookidoo_email") or "").strip(),
+        cookidoo_password=str(options.get("cookidoo_password") or ""),
+        cookidoo_daily_limit=_bounded(options, "cookidoo_daily_limit", 40, 1, 200),
     )

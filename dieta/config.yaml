@@ -37,6 +37,7 @@ options:
     - lidl
     - policzona
     - aniagotuje
+    - cookidoo
   slot_breakfast_pct: 25
   slot_lunch_pct: 35
   slot_dinner_pct: 30
@@ -53,6 +54,9 @@ options:
   cheaper_mode: false
   zepp_enabled: true
   zepp_sync: true
+  cookidoo_email: ""
+  cookidoo_password: ""
+  cookidoo_daily_limit: 40
 schema:
   log_level: "list(debug|info|warning|error)"
   person_1_name: "str?"
@@ -71,7 +75,7 @@ schema:
   crawl_daily_limit: "int(1,1000)"
   familiar_threshold: "int(0,100)"
   sources:
-    - "list(respo|lidl|policzona|aniagotuje)"
+    - "list(respo|lidl|policzona|aniagotuje|cookidoo)"
   slot_breakfast_pct: "int(0,100)"
   slot_lunch_pct: "int(0,100)"
   slot_dinner_pct: "int(0,100)"
@@ -86,3 +90,6 @@ schema:
   cheaper_mode: bool
   zepp_enabled: bool
   zepp_sync: bool
+  cookidoo_email: "str?"
+  cookidoo_password: "password?"
+  cookidoo_daily_limit: "int(1,200)"

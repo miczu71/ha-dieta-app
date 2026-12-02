@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from dieta.store import _MIGRATIONS, Profile, Store
+from dieta.store import _MIGRATIONS, CookidooAccount, Profile, Store
 
 
 def _profile(person_id: int = 1, **overrides: object) -> Profile:
@@ -105,7 +105,7 @@ def test_migration_from_empty_file_sets_user_version(tmp_path: Path) -> None:
     assert not path.exists()
     Store(path)
     with sqlite3.connect(path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 13
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 14
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"profile", "weight"} <= tables
 
@@ -120,7 +120,7 @@ def test_reopen_keeps_data_and_does_not_remigrate(tmp_path: Path) -> None:
     assert second.profile(1) == _profile()
     assert second.latest_weight(1) == 82.2
     with sqlite3.connect(path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 13
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 14
 
 
 def test_creates_missing_parent_directories(tmp_path: Path) -> None:
@@ -162,7 +162,7 @@ def test_migration_v12_to_v13_keeps_data_adds_tables_and_backs_up(tmp_path: Path
     store = Store(path)
 
     with sqlite3.connect(path) as check:
-        assert check.execute("PRAGMA user_version").fetchone()[0] == 13
+        assert check.execute("PRAGMA user_version").fetchone()[0] == 14
         tables = {row[0] for row in check.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert OWN_TABLES <= tables
     assert store.latest_weight(1) == 80.0
@@ -170,6 +170,36 @@ def test_migration_v12_to_v13_keeps_data_adds_tables_and_backs_up(tmp_path: Path
     assert store.own_slots(1) == ()
     with sqlite3.connect(path.with_name(path.name + ".pre-v13")) as old:
         assert old.execute("PRAGMA user_version").fetchone()[0] == 12
+
+
+def test_migration_v13_to_v14_adds_cookidoo_tables_and_backs_up(tmp_path: Path) -> None:
+    path = tmp_path / "v13.db"
+    conn = sqlite3.connect(path)
+    for version, script in enumerate(_MIGRATIONS[:13], start=1):
+        conn.executescript(f"BEGIN;{script}PRAGMA user_version = {version};COMMIT;")
+    conn.execute("INSERT INTO weight (person_id, day, kg) VALUES (1, '2026-12-01', 80)")
+    conn.commit()
+    conn.close()
+
+    store = Store(path)
+
+    with sqlite3.connect(path) as check:
+        assert check.execute("PRAGMA user_version").fetchone()[0] == 14
+        tables = {row[0] for row in check.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert {"cookidoo_account", "cookidoo_push"} <= tables
+    assert store.latest_weight(1) == 80.0
+    assert store.cookidoo_account() is None
+    with sqlite3.connect(path.with_name(path.name + ".pre-v14")) as old:
+        assert old.execute("PRAGMA user_version").fetchone()[0] == 13
+
+
+def test_cookidoo_account_roundtrip_hides_token(tmp_path: Path) -> None:
+    store = Store(tmp_path / "d.db")
+    store.save_cookidoo_account(CookidooAccount("a@example.org", "SENTINEL", "ok", None, None))
+    store.save_cookidoo_account(CookidooAccount("b@example.org", "SENTINEL", "auth_error", "x", "2026-12-02"))
+    account = store.cookidoo_account()
+    assert account == CookidooAccount("b@example.org", "SENTINEL", "auth_error", "x", "2026-12-02")
+    assert "SENTINEL" not in repr(account)
 
 
 def test_own_slots_roundtrip_per_person(tmp_path: Path) -> None:

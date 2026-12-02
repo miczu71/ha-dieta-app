@@ -13,7 +13,7 @@ from datetime import date
 from dieta.dates import parse_iso_date
 from dieta.dictionary import BATCH_SIZE, AskFn, normalize_name
 from dieta.fetcher import FetchError
-from dieta.sources.base import Fetch, Recipe, RecipeSource
+from dieta.sources.base import Fetch, Recipe, RecipeSource, SourceAbort
 from dieta.store import MEAL_CATEGORIES, RecipeMeta, Store
 
 _log = logging.getLogger(__name__)
@@ -175,6 +175,13 @@ def crawl(
             store.upsert_recipe(recipe, meta_from_rules(recipe))
             added += 1
             rate_limited = 0
+        except SourceAbort as exc:
+            errors += 1
+            if cached is None:
+                used -= 1  # przerwane zapytanie nie zjada dziennego limitu
+                store.set_meta(f"crawl_used:{name}", f"{today.isoformat()}:{used}")
+            store.set_meta(error_key, f"{url}: {type(exc).__name__}: {exc}"[:300])
+            break
         except Exception as exc:
             errors += 1
             store.set_meta(error_key, f"{url}: {type(exc).__name__}: {exc}"[:300])

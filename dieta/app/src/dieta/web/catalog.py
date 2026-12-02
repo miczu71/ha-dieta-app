@@ -135,8 +135,14 @@ def make_catalog_router(
                 "running": running in ("*", name),
             }
             for name in settings.sources
-            if name in SOURCE_LABELS
+            if name in SOURCE_LABELS and (name != "cookidoo" or settings.cookidoo_configured)
         ]
+        account = store.cookidoo_account() if any(s["name"] == "cookidoo" for s in sources) else None
+        cookidoo_auth_error = (
+            account is not None
+            and account.email == settings.cookidoo_email
+            and account.status == "auth_error"
+        )
         return page(
             request,
             "katalog.html",
@@ -151,6 +157,7 @@ def make_catalog_router(
             first=start + 1 if total else 0,
             last=start + len(rows),
             sources=sources,
+            cookidoo_auth_error=cookidoo_auth_error,
             notice=notice,
             missing_shown=MISSING_SHOWN,
         )

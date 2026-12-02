@@ -49,7 +49,7 @@ configuration:
     description: Share of known ingredients from which a recipe counts as "familiar" (default catalog and planner filter).
   sources:
     name: Recipe sources
-    description: Enabled catalog sources (respo, lidl, policzona, aniagotuje).
+    description: Enabled catalog sources (respo, lidl, policzona, aniagotuje, cookidoo). Cookidoo works only once the e-mail and password are filled in.
   slot_breakfast_pct:
     name: Breakfast (% of daily kcal)
     description: Share of breakfast in daily kcal for the planner. 0 = slot disabled. Slots must sum to at most 100, the rest is for meals outside the plan.
@@ -89,3 +89,12 @@ configuration:
   zepp_sync:
     name: Background Zepp sync
     description: Refreshes weight and body composition from the Zepp account every 6 h and sends one notification when the account needs to be reconnected. Works only when the Zepp account is enabled. Off = manual "Sync now" only.
+  cookidoo_email:
+    name: Cookidoo account e-mail
+    description: Cookidoo login (subscription required). Empty = the cookidoo source is skipped.
+  cookidoo_password:
+    name: Cookidoo account password
+    description: Password for the account in cookidoo_email. Only the login token is stored in /data.
+  cookidoo_daily_limit:
+    name: Daily limit of Cookidoo recipes
+    description: How many new recipes to fetch per day from Cookidoo (unofficial API, keep the limit low).

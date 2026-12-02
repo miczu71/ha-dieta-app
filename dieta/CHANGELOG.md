@@ -1,5 +1,13 @@
 # Dziennik zmian
 
+## 0.8.0 — przepisy z Cookidoo
+
+- Nowe źródło katalogu `cookidoo`: przepisy z Twoich kolekcji, kolekcji Cookidoo i wyszukiwania, z kcal i makro ze źródła. Wymaga subskrypcji i korzysta z nieoficjalnego API.
+- Opcje add-onu: `cookidoo_email`, `cookidoo_password`, `cookidoo_daily_limit` (domyślnie 40). Bez loginu źródło jest pomijane.
+- Nieudane logowanie: komunikat w Katalogu, kolejna próba następnego dnia albo po restarcie add-onu.
+- Przepis, którego nie udaje się pobrać, idzie na koniec kolejki, a po 3 różnych dniach z błędem jest pomijany na 30 dni. Błąd części listowania nie kasuje reszty listy.
+- Migracja bazy v14 (kopia `dieta.db.pre-v14` przed migracją).
+
 ## 0.7.0 — własne posiłki i przekąski
 
 - W Profilach każda osoba zaznacza, które posiłki przygotowuje sama; planer ich nie planuje, a „Dziś”, „Bilans” i poranne powiadomienie je liczą.

@@ -341,10 +341,24 @@ _MIGRATIONS: list[str] = [
         PRIMARY KEY (own_meal_id, pos)
     );
     """,
+    """
+    CREATE TABLE cookidoo_account (
+        id INTEGER PRIMARY KEY CHECK(id = 1),
+        email TEXT NOT NULL, token_json TEXT,
+        status TEXT NOT NULL CHECK(status IN ('ok','auth_error')),
+        last_error TEXT, blocked_day TEXT
+    );
+    CREATE TABLE cookidoo_push (
+        id INTEGER PRIMARY KEY,
+        week_start TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('calendar','item')),
+        cookidoo_id TEXT NOT NULL, recipe_id TEXT, date TEXT
+    );
+    """,
 ]
-# migracje v8 (Frisco), v9 (Biedronka), v10 (nazwy), v11 (data ur.), v12 (Zepp), v13 (własne posiłki):
-# kopia bazy przed startem
-BACKUP_BEFORE_VERSIONS = (8, 9, 10, 11, 12, 13)
+# migracje v8 (Frisco), v9 (Biedronka), v10 (nazwy), v11 (data ur.), v12 (Zepp), v13 (własne posiłki),
+# v14 (Cookidoo): kopia bazy przed startem
+BACKUP_BEFORE_VERSIONS = (8, 9, 10, 11, 12, 13, 14)
 
 
 @dataclass(frozen=True)
@@ -384,6 +398,15 @@ class ZeppAccount:
 
 
 @dataclass(frozen=True)
+class CookidooAccount:
+    email: str
+    token_json: str | None = field(repr=False)
+    status: Literal["ok", "auth_error"]
+    last_error: str | None
+    blocked_day: str | None  # data ISO nieudanego logowania: tego dnia bez kolejnych prób
+
+
+@dataclass(frozen=True)
 class BodyRow:
     ts: int
     source: str
@@ -403,6 +426,7 @@ class BodyRow:
 
 _BODY_COLUMNS = tuple(f.name for f in fields(BodyRow))
 _ZEPP_COLUMNS = tuple(f.name for f in fields(ZeppAccount))
+_COOKIDOO_COLUMNS = tuple(f.name for f in fields(CookidooAccount))
 
 
 @dataclass(frozen=True)
@@ -828,6 +852,30 @@ class Store:
         with closing(self._connect()) as conn, conn:
             return conn.execute(sql, (person_id, day.isoformat(), kg)).rowcount > 0
 
+    # --- Cookidoo: konto (migracja v14) ---
+
+    def cookidoo_account(self) -> CookidooAccount | None:
+        sql = f"SELECT {', '.join(_COOKIDOO_COLUMNS)} FROM cookidoo_account WHERE id = 1"
+        with closing(self._connect()) as conn:
+            row = conn.execute(sql).fetchone()
+        return None if row is None else CookidooAccount(*row)
+
+    def save_cookidoo_account(self, account: CookidooAccount) -> None:
+        placeholders = ", ".join("?" * len(_COOKIDOO_COLUMNS))
+        updates = ", ".join(f"{c} = excluded.{c}" for c in _COOKIDOO_COLUMNS)
+        sql = (
+            f"INSERT INTO cookidoo_account (id, {', '.join(_COOKIDOO_COLUMNS)}) VALUES (1, {placeholders}) "
+            f"ON CONFLICT(id) DO UPDATE SET {updates}"
+        )
+        values = tuple(getattr(account, c) for c in _COOKIDOO_COLUMNS)
+        with closing(self._connect()) as conn, conn:
+            conn.execute(sql, values)
+
+    def clear_cookidoo_block(self) -> None:
+        """Zdejmuje blokadę logowania na dziś (status i komunikat zostają do udanego logowania)."""
+        with closing(self._connect()) as conn, conn:
+            conn.execute("UPDATE cookidoo_account SET blocked_day = NULL WHERE id = 1")
+
     # --- Zepp: konto i pomiary ciała (migracja v12) ---
 
     def zepp_account(self, person_id: int) -> ZeppAccount | None:
@@ -1249,6 +1297,13 @@ class Store:
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (key, value),
             )
+
+    def delete_meta(self, key: str) -> None:
+        """Kasuje klucz; brak klucza = bez zapisu (nie unieważnia cache)."""
+        if self.get_meta(key) is None:
+            return
+        with closing(self._connect()) as conn, conn:
+            conn.execute("DELETE FROM meta WHERE key = ?", (key,))
 
     # --- Katalog przepisów (migracja v3) ---
 

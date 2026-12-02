@@ -37,4 +37,5 @@ def test_known_sources_have_factory_and_label() -> None:
     from dieta.pipeline import SOURCE_FACTORIES, SOURCE_LABELS
     from dieta.settings import KNOWN_SOURCES
 
-    assert set(KNOWN_SOURCES) == set(SOURCE_FACTORIES) == set(SOURCE_LABELS)
+    # Cookidoo nie ma bezargumentowej fabryki: potrzebuje klienta (parametr ``run_catalog``)
+    assert set(KNOWN_SOURCES) == set(SOURCE_FACTORIES) | {"cookidoo"} == set(SOURCE_LABELS)

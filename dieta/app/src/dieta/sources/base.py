@@ -10,6 +10,10 @@ from typing import Protocol
 Fetch = Callable[[str], str]
 
 
+class SourceAbort(Exception):
+    """Źródło prosi o przerwanie przebiegu crawla; komunikat jest bezpieczny do zapisu w meta/logu."""
+
+
 @dataclass(frozen=True)
 class RawIngredient:
     text: str

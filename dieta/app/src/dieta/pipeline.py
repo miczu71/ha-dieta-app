@@ -9,10 +9,12 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import date
 
 from dieta.catalog import META_PROMPT, CrawlResult, crawl, enrich_meta
+from dieta.cookidoo import CookidooClient
 from dieta.dictionary import AskFn, llm_ask_from
 from dieta.estimate import (
     COVERAGE_OK,
@@ -44,6 +46,7 @@ from dieta.nutrition_lookup import (
 from dieta.settings import Settings
 from dieta.sources.aniagotuje import AniagotujeSource
 from dieta.sources.base import Fetch, RecipeSource
+from dieta.sources.cookidoo import CookidooApi, CookidooSource
 from dieta.sources.lidl import LidlSource
 from dieta.sources.policzona import PolicznaSource
 from dieta.sources.respo import RespoSource
@@ -65,10 +68,27 @@ SOURCE_LABELS = {
     "lidl": "Lidl Przepisy",
     "policzona": "Policzona Szama",
     "aniagotuje": "Ania Gotuje",
+    "cookidoo": "Cookidoo",
 }
 
 # zrodlo (None = wszystkie włączone) → wyniki per źródło
 CrawlRunner = Callable[[str | None], dict[str, CrawlResult]]
+# nowy klient na jeden przebieg; wyjście z kontekstu zamyka sesję
+CookidooClientFactory = Callable[[], AbstractContextManager[CookidooApi]]
+
+
+def _crawl_cookidoo(
+    store: Store, settings: Settings, make_client: CookidooClientFactory, today: date
+) -> CrawlResult | None:
+    """Crawl Cookidoo własnym klientem i limitem; None = błąd źródła (zapisany, potok idzie dalej)."""
+    try:
+        with make_client() as client:
+            source = CookidooSource(client, store, today=today)
+            return crawl(store, source, fetch=source.fetch, today=today, limit=settings.cookidoo_daily_limit)
+    except Exception as exc:  # tylko typ: komunikaty biblioteki mogą zawierać tokeny i adresy
+        log.warning("Katalog: crawl cookidoo przerwany (%s)", type(exc).__name__)
+        store.set_meta("last_crawl_error:cookidoo", f"błąd źródła ({type(exc).__name__})")
+        return None
 
 
 def run_catalog(
@@ -83,17 +103,26 @@ def run_catalog(
     ask_nutrition: AskFn | None = None,
     ask_grams: AskFn | None = None,
     fetch_off: Fetch | None = None,
+    cookidoo_client: CookidooClientFactory | None = None,
 ) -> dict[str, CrawlResult]:
     """Crawl ``source`` (albo wszystkich włączonych), potem mapowanie, metadane AI i szacunek kcal."""
     names = [source] if source is not None else list(settings.sources)
     results: dict[str, CrawlResult] = {}
     for name in names:
         factory = SOURCE_FACTORIES.get(name)
-        if factory is None:
+        cookidoo = cookidoo_client if name == "cookidoo" else None  # bez loginu: cicho pomijane
+        if factory is None and cookidoo is None:
             continue
         log.info("Katalog: start crawla %s", name)
         started = time.monotonic()
-        result = crawl(store, factory(), fetch=fetch, today=today, limit=settings.crawl_daily_limit)
+        if cookidoo is not None:
+            outcome = _crawl_cookidoo(store, settings, cookidoo, today)
+            if outcome is None:
+                continue
+            result = outcome
+        else:
+            assert factory is not None
+            result = crawl(store, factory(), fetch=fetch, today=today, limit=settings.crawl_daily_limit)
         results[name] = result
         log.info(
             "Katalog: koniec crawla %s po %.0f s: +%d, błędy %d, pominięte %d, znane %d, limit=%s, błąd: %s",
@@ -309,6 +338,11 @@ def estimate_nutrition(
 def default_crawl_runner(settings: Settings, store: Store) -> CrawlRunner:
     """Prawdziwy potok (sieć, LLM z opcji); jeden przebieg naraz (nocny i ręczny nie nakładają się)."""
     lock = threading.Lock()
+    if settings.cookidoo_configured:
+        store.clear_cookidoo_block()  # zmiana opcji restartuje add-on: nowe dane logowania od razu
+
+    def cookidoo_client() -> CookidooClient:
+        return CookidooClient(store, settings.cookidoo_email, settings.cookidoo_password, today=date.today())
 
     def run(source: str | None = None) -> dict[str, CrawlResult]:
         with lock:
@@ -323,6 +357,7 @@ def default_crawl_runner(settings: Settings, store: Store) -> CrawlRunner:
                 ask_nutrition=llm_ask_from(settings, NUTRITION_PROMPT),
                 ask_grams=llm_ask_from(settings, GRAMS_PROMPT),
                 fetch_off=make_off_fetch(),
+                cookidoo_client=cookidoo_client if settings.cookidoo_configured else None,
             )
 
     return run

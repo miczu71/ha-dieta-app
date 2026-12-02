@@ -3,13 +3,14 @@ import threading
 from datetime import date, timedelta
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from dieta.catalog import CrawlResult
 from dieta.match import DEFAULT_BASICS
 from dieta.settings import Settings
 from dieta.sources.base import RawIngredient, Recipe
-from dieta.store import RecipeMeta, Store
+from dieta.store import CookidooAccount, RecipeMeta, Store
 from dieta.web.app import create_app
 from dieta.zakupy_client import Purchase
 
@@ -238,3 +239,39 @@ def test_flag_from_list_returns_to_same_page(tmp_path: Path) -> None:
     r = client.post(f"/katalog/{rid}/serce", data={"qs": "prog=0&strona=2", "detail": ""})
     assert r.status_code == 303
     assert r.headers["location"].endswith("katalog?prog=0&strona=2")
+
+
+BANNER = "Cookidoo: logowanie nieudane — sprawdź e-mail i hasło w opcjach add-onu."
+
+
+def _cookidoo_page(tmp_path: Path, account_email: str | None, **over: object) -> str:
+    options: dict[str, object] = {
+        "cookidoo_email": "a@example.org",
+        "cookidoo_password": "haslo",
+        "sources": ("lidl", "cookidoo"),
+        **over,
+    }
+    s = Settings(data_dir=tmp_path, log_level="info", dev=True, **options)  # type: ignore[arg-type]
+    store = Store(s.db_path)
+    if account_email is not None:
+        store.save_cookidoo_account(CookidooAccount(account_email, None, "auth_error", "x", None))
+    app = create_app(s, sync_runner=lambda: 0, crawl_runner=lambda src: {})
+    return html.unescape(TestClient(app).get("/katalog").text)
+
+
+def test_cookidoo_source_listed_with_login_error_banner(tmp_path: Path) -> None:
+    page = _cookidoo_page(tmp_path, "a@example.org")
+    assert "odswiez?zrodlo=cookidoo" in page
+    assert f'<p class="dz-err" role="alert">{BANNER}</p>' in page
+
+
+def test_cookidoo_banner_only_for_current_email(tmp_path: Path) -> None:
+    page = _cookidoo_page(tmp_path, "stary@example.org")
+    assert "odswiez?zrodlo=cookidoo" in page and BANNER not in page
+
+
+@pytest.mark.parametrize("over", [{"cookidoo_password": ""}, {"sources": ("lidl",)}])
+def test_cookidoo_hidden_without_login_or_when_disabled(tmp_path: Path, over: dict[str, object]) -> None:
+    page = _cookidoo_page(tmp_path, "a@example.org", **over)
+    assert "odswiez?zrodlo=lidl" in page
+    assert "odswiez?zrodlo=cookidoo" not in page and BANNER not in page

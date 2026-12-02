@@ -5,6 +5,7 @@
 {% if notice == 'start' %}<p class="dz-ok" role="status">Pobieranie przepisów ruszyło w tle — odśwież stronę za chwilę.</p>{% endif %}
 {% if notice == 'trwa' %}<p class="dz-err" role="alert">Pobieranie już trwa.</p>{% endif %}
 {% if notice == 'zrodlo' %}<p class="dz-err" role="alert">Nieznane albo wyłączone źródło.</p>{% endif %}
+{% if cookidoo_auth_error %}<p class="dz-err" role="alert">Cookidoo: logowanie nieudane — sprawdź e-mail i hasło w opcjach add-onu.</p>{% endif %}
 
 <section class="dz-card" aria-labelledby="zrodla">
   <h2 id="zrodla" class="dz-eyebrow dz-eyebrow--flush">Źródła</h2>

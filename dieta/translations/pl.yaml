@@ -49,7 +49,7 @@ configuration:
     description: Od jakiego odsetka znanych składników przepis uznajemy za „znajomy" (domyślny filtr katalogu i planera).
   sources:
     name: Źródła przepisów
-    description: Włączone źródła katalogu (respo, lidl, policzona, aniagotuje).
+    description: Włączone źródła katalogu (respo, lidl, policzona, aniagotuje, cookidoo). Cookidoo działa tylko po wpisaniu e-maila i hasła.
   slot_breakfast_pct:
     name: Śniadanie (% kcal dnia)
     description: Udział śniadania w kcal dnia w planerze. 0 = slot wyłączony. Suma slotów ≤ 100, reszta to posiłki spoza planu.
@@ -89,3 +89,12 @@ configuration:
   zepp_sync:
     name: Synchronizacja Zepp w tle
     description: Co 6 h odświeża wagę i skład ciała z konta Zepp i raz wysyła powiadomienie, gdy trzeba połączyć konto ponownie. Działa tylko przy włączonym koncie Zepp. Wyłączone = tylko ręczne „Synchronizuj teraz”.
+  cookidoo_email:
+    name: E-mail konta Cookidoo
+    description: Login do Cookidoo (wymaga subskrypcji). Puste = źródło cookidoo pomijane.
+  cookidoo_password:
+    name: Hasło konta Cookidoo
+    description: Hasło do konta z opcji cookidoo_email. W /data zapisywany jest tylko token logowania.
+  cookidoo_daily_limit:
+    name: Dzienny limit przepisów z Cookidoo
+    description: Ile nowych przepisów pobrać dziennie z Cookidoo (API nieoficjalne, trzymaj niski limit).
