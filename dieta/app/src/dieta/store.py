@@ -437,6 +437,11 @@ class ActivityDay:
     complete: bool
     synced_ts: int
 
+    @property
+    def burned_kcal(self) -> int | None:
+        """Spalone kcal, gdy dzień ma dane (zegarek noszony i suma > 0)."""
+        return self.total_kcal if self.wellness and self.total_kcal and self.total_kcal > 0 else None
+
 
 @dataclass(frozen=True)
 class CookidooAccount:
@@ -1114,6 +1119,12 @@ class Store:
             values["complete"] = bool(values["complete"])
             result.append(ActivityDay(**values))
         return result
+
+    def activity_day_count(self, person_id: int) -> int:
+        _check_person(person_id)
+        sql = "SELECT COUNT(*) FROM activity_day WHERE person_id = ?"
+        with closing(self._connect()) as conn:
+            return int(conn.execute(sql, (person_id,)).fetchone()[0])
 
     def add_body_measurements(self, person_id: int, rows: Sequence[BodyRow]) -> int:
         """INSERT OR IGNORE po kluczu (osoba, ts, źródło); zwraca liczbę nowych wierszy."""

@@ -49,7 +49,7 @@ def _garmin_totals(store: Store, person_id: int, today: date) -> list[int]:
     days = store.activity_days(
         person_id, today - timedelta(days=GARMIN_WINDOW_DAYS), today - timedelta(days=1)
     )
-    return [d.total_kcal for d in days if d.complete and d.wellness and d.total_kcal and d.total_kcal > 0]
+    return [d.burned_kcal for d in days if d.complete and d.burned_kcal is not None]
 
 
 def person_targets(

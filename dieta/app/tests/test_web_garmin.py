@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from test_garmin_service import KEY, NOW, FakeGarmin
+from garmin_fakes import KEY, NOW, FakeGarmin
 
 from dieta.garmin import HttpResult
 from dieta.settings import Settings
@@ -135,6 +135,25 @@ def test_secrets_never_leak(tmp_path: Path, fake: FakeGarmin, caplog: pytest.Log
     for secret in (KEY, token, "SYNTH-OTHER-KEY-000000"):
         assert secret not in _loc(r) and secret not in c.get("/").text
         assert secret not in caplog.text
+
+
+@pytest.mark.parametrize("status", [401, 500])
+def test_secrets_never_leak_on_failed_sync(
+    tmp_path: Path, fake: FakeGarmin, caplog: pytest.LogCaptureFixture, status: int
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    c = _client(tmp_path, fake)
+    _connect(c)
+    token = _token(tmp_path)
+    fake.summary_res = [HttpResult(status, "body-" + KEY), HttpResult(status, "body-" + KEY)]
+    r = c.post("/garmin/1/sync")
+    html = c.get(_loc(r).replace("../../", "/")).text
+    assert ("Klucz do odnowienia" in html) == (status == 401)
+    assert f"http {status}" in html
+    new_token = Store(tmp_path / "dieta.db").garmin_account(1).token  # type: ignore[union-attr]
+    for secret in (KEY, token, new_token):
+        assert secret is not None
+        assert secret not in _loc(r) and secret not in html and secret not in caplog.text
 
 
 def test_other_person_banner_not_shown(tmp_path: Path, fake: FakeGarmin) -> None:

@@ -378,11 +378,7 @@ def _activity(store: Store, person_id: int, start: date, end: date) -> dict[date
     """Dni z danymi Garmina (zegarek i spalone > 0); None = osoba bez konta."""
     if store.garmin_account(person_id) is None:
         return None
-    return {
-        d.day: d
-        for d in store.activity_days(person_id, start, end)
-        if d.wellness and d.total_kcal and d.total_kcal > 0
-    }
+    return {d.day: d for d in store.activity_days(person_id, start, end) if d.burned_kcal is not None}
 
 
 def _until_time(data_until: str | None) -> str | None:
@@ -396,7 +392,7 @@ def _with_burned(person: PersonDayLog, activity: ActivityDay | None) -> PersonDa
         return person
     return replace(
         person,
-        burned_kcal=activity.total_kcal,
+        burned_kcal=activity.burned_kcal,
         burned_partial=not activity.complete,
         burned_until=None if activity.complete else _until_time(activity.data_until),
         steps=activity.steps,
@@ -546,9 +542,7 @@ def week_balance(store: Store, settings: Settings, week_start: date, today: date
             people.append(None)
             continue
         activity = _activity(store, pid, week_start, dates[-1])
-        closed = {
-            d: a.total_kcal for d, a in (activity or {}).items() if d < today and a.complete and a.total_kcal
-        }
+        closed = {d: a.burned_kcal for d, a in (activity or {}).items() if d < today and a.complete}
         days = tuple(
             PersonDayTotals(
                 i,

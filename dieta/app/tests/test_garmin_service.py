@@ -1,66 +1,17 @@
 """Testy serwisu Garmin: fałszywy ``http`` i zegar, bez sieci i sleep. Dane syntetyczne."""
 
-import base64
-import json
 import logging
 from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
+from garmin_fakes import DAY, KEY, NOW, Clock, FakeGarmin, jwt, summaries
 
-from dieta import garmin
 from dieta.garmin import HttpResult
 from dieta.garmin_service import GarminService, Outcome, reconnect_pushed_key
 from dieta.store import GarminAccount, Store
 
 PID = 1
-KEY = "SYNTH-KEY-0123456789abcdef"
-NOW = 1_800_000_000
-DAY = 86_400
-
-
-def jwt(exp: int) -> str:
-    payload = base64.urlsafe_b64encode(json.dumps({"exp": exp}).encode()).decode().rstrip("=")
-    return f"eyJhbGciOiJIUzI1NiJ9.{payload}.c2ln"
-
-
-def summaries(days: list[date]) -> HttpResult:
-    data = [{"calendarDate": d.isoformat(), "calories": {"burnedTotal": 2000}, "steps": {}} for d in days]
-    return HttpResult(200, json.dumps({"data": data}))
-
-
-class Clock:
-    def __init__(self) -> None:
-        self.t = NOW
-
-    def __call__(self) -> float:
-        return self.t
-
-
-class FakeGarmin:
-    """Kolejki odpowiedzi; pusta kolejka wymiany = 200 z nowym tokenem, dni = 200 z dwoma dniami."""
-
-    def __init__(self) -> None:
-        self.token_res: list[HttpResult] = []
-        self.summary_res: list[HttpResult] = []
-        self.exchanged_keys: list[str] = []
-        self.queries: list[dict[str, str]] = []
-        self.on_summary = lambda: None
-        self.tokens = 0
-
-    def __call__(self, method, url, *, params=None, headers=None) -> HttpResult:  # type: ignore[no-untyped-def]
-        if url == garmin.URL_TOKEN:
-            self.exchanged_keys.append(headers["Authorization"].removeprefix("ApiKey "))
-            if self.token_res:
-                return self.token_res.pop(0)
-            self.tokens += 1
-            return HttpResult(200, jwt(NOW + 365 * DAY + self.tokens))
-        self.queries.append(dict(params or {}))
-        self.on_summary()
-        if self.summary_res:
-            return self.summary_res.pop(0)
-        today = date.fromtimestamp(NOW)
-        return summaries([today - timedelta(days=1), today])
 
 
 @pytest.fixture
@@ -253,13 +204,15 @@ def test_secrets_never_leak(
     svc: GarminService, store: Store, fake: FakeGarmin, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG)
-    fake.token_res = [HttpResult(200, "tok.en.synth")]
+    token = jwt(NOW + DAY)
+    fake.token_res = [HttpResult(200, token)]
     _linked(svc)
     fake.summary_res = [HttpResult(401, ""), HttpResult(401, "")]
     svc.sync(PID)
     view = svc.view(PID)
     text = repr(view) + repr(store.garmin_account(PID)) + caplog.text
     assert KEY not in text
-    assert "tok.en.synth" not in text
+    assert token not in text
     assert view.last_error is not None
+    assert KEY not in view.last_error and "http" in view.last_error and "://" not in view.last_error
     assert view.count == 2

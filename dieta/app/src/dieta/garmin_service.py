@@ -77,7 +77,7 @@ class GarminService:
             status=acc.status if acc else None,
             last_sync_ts=acc.last_sync_ts if acc else None,
             last_error=acc.last_error if acc else None,
-            count=len(self._store.activity_days(person_id, date.min, date.max)),
+            count=self._store.activity_day_count(person_id),
             use_tdee=self._store.get_meta(tdee_off_key(person_id)) != "1",
         )
 

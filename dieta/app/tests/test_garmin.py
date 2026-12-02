@@ -444,3 +444,11 @@ def test_default_http_is_used_when_no_http_passed(monkeypatch: pytest.MonkeyPatc
     tok = garmin.exchange_token(KEY)
     assert tok.token == "tok"
     assert opener.requests[0].get_header("Authorization") == f"ApiKey {KEY}"
+
+
+@pytest.mark.parametrize("res", [R(401, "no " + TOKEN), R(429, TOKEN), R(500, TOKEN), R(200, TOKEN)])
+def test_daily_summaries_errors_hide_token_and_url(res: HttpResult) -> None:
+    with pytest.raises(GarminError) as info:
+        garmin.daily_summaries(TOKEN, START, END, http=Fake(res))
+    message = str(info.value)
+    assert TOKEN not in message and "://" not in message and "garmin.com" not in message

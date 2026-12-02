@@ -4,7 +4,7 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from test_garmin_service import KEY, Clock, FakeGarmin, summaries
+from garmin_fakes import KEY, Clock, FakeGarmin, summaries
 
 from dieta import garmin_sync
 from dieta.garmin_service import GarminService, Outcome, reconnect_pushed_key
