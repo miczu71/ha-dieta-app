@@ -110,3 +110,9 @@ Odłączenie konta w UI wyłącza wpływ na TDEE bez wydania.
   w `test_web_garmin.py` obejmuje tylko `ok`/`bad_key` (dodać `reconnect` i błąd sync); UI obejrzeć w przeglądarce.
 - Następny: **E13f** (`docs/PLAN_E13f.md`: TDEE z Garmina w `targets.py`; `sonnet-worker` + `verifier`; w profilu
   checkbox „Używaj TDEE z Garmina”, domyślnie wł.; tylko gdy konto istnieje i dni z `wellness`).
+- 2026-12-02: **E13f ZROBIONE** (`b427e1f`, plan `docs/PLAN_E13f.md`): TDEE = średnia z Garmina (≥10 pełnych dni
+  z 14), przełącznik w sekcji „Konto Garmin” (`meta` `garmin_tdee_off:{pid}`, bez migracji, przeżywa rozłączenie);
+  verifier APPROVE; 1245 testów, ruff i mypy czyste. Niewypchnięte. Cel liczony z dzisiejszego stanu także dla
+  minionych tygodni w bilansie (jak dotąd przy zmianie wagi). Formularza nie oglądano w przeglądarce.
+- Następny: **E13g** (`docs/PLAN_E13g.md`: spalone/kroki/minuty w `realization.py`, `/dzis`, `/bilans`;
+  `sonnet-worker` + `verifier`). Potem wydanie 0.9.0.
