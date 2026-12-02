@@ -117,4 +117,12 @@ Sonda E14a tylko odczyt.
   czyste. Niewypchnięte. Do raportu wydania: lista nazw pominiętych z opisu bywa krótsza niż licznik (pozycje bez
   nazwy); `.dz-form--one` daje jedną kolumnę także na desktopie; brak testu „zmienione kcal, waga sztuki nietknięta”;
   CSS 390 px do zrzutu na żywo.
-- Następne: E14b → E14c → wydanie 0.10.0.
+- 2026-12-02: **E14b ZROBIONE** (`7e95075`): `CookidooClient.search`, `GET /katalog/cookidoo`,
+  `POST /katalog/cookidoo/dodaj` (serce, poza `crawl_used`), wspólna blokada z importem. verifier APPROVE; jego
+  znalezisko (zepsute ścieżki na stronie błędu po „Dodaj”) naprawione z testem; 1386 testów, ruff i mypy czyste.
+  Niewypchnięte. Do raportu wydania: dodany przepis dostaje mapowanie i kcal dopiero przy imporcie, do tego czasu
+  domyślny próg znajomości może go ukrywać w Katalogu (link „już w katalogu” działa); „dodaj” po redirect ponawia
+  wyszukiwanie nowym klientem (odstęp 1 s nie działa między żądaniami); nieudane ręczne pobranie liczy się w
+  `cookidoo_fail:*`; brak testu end-to-end „dodany → pula planera” i payloadu XSS w `q`; żywe Cookidoo i CSS
+  sprawdzić przy wydaniu (390 px sprawdzone tylko na fałszywym kliencie).
+- Następne: E14c → wydanie 0.10.0.
