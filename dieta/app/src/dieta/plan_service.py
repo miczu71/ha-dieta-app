@@ -1,7 +1,8 @@
 """Serwis planu tygodnia: pula przepisów, historia, generacja → zapis → odczyt, undo, zatwierdzenie.
 
 Klej między ``planner`` (czysty algorytm) a ``store``; bez HTTP. Wszystkie zmiany planu zapisują
-migawkę przed zmianą (``save_undo``), żeby „Cofnij” cofało jeden krok.
+migawkę przed zmianą (``save_undo``), żeby „Cofnij” cofało jeden krok. Dotyczy to także zatwierdzenia;
+zatwierdzony plan bez migawki „Cofnij” przywraca do szkicu bez zmiany treści.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ NOTICE_NO_PROFILES = "no_profiles"
 NOTICE_NO_PLAN = "no_plan"
 NOTICE_APPROVED = "approved"
 NOTICE_UNDONE = "undone"
+NOTICE_APPROVAL_UNDONE = "approval_undone"
 NOTICE_NOTHING_TO_UNDO = "nothing_to_undo"
 NOTICE_SWAPPED = "swapped"
 NOTICE_UNCHANGED = "unchanged"
@@ -410,7 +412,8 @@ def approve(store: Store, week_start: date) -> Outcome:
     plan = store.plan(week_start)
     if plan is None:
         return Outcome(NOTICE_NO_PLAN)
-    if plan.status != "approved":
+    if plan.status != "approved":  # ponowne zatwierdzenie nie może nadpisać migawki szkicu
+        store.save_undo(plan.id, _snapshot(store, plan))
         store.set_plan_status(plan.id, "approved")
     return Outcome(NOTICE_APPROVED)
 
@@ -491,7 +494,10 @@ def undo(store: Store, week_start: date) -> Outcome:
         return Outcome(NOTICE_NO_PLAN)
     snapshot = store.pop_undo(plan.id)
     if snapshot is None:
-        return Outcome(NOTICE_NOTHING_TO_UNDO)
+        if plan.status != "approved":
+            return Outcome(NOTICE_NOTHING_TO_UNDO)
+        store.set_plan_status(plan.id, "draft")
+        return Outcome(NOTICE_APPROVAL_UNDONE)
     data = json.loads(snapshot)
     store.replace_plan_contents(
         plan.id,
@@ -504,7 +510,8 @@ def undo(store: Store, week_start: date) -> Outcome:
         store.update_plan_params(plan.id, plan.seed, json.dumps(params, sort_keys=True))
     if data["status"] != plan.status:
         store.set_plan_status(plan.id, data["status"])
-    return Outcome(NOTICE_UNDONE)
+    unapproved = plan.status == "approved" and data["status"] == "draft"
+    return Outcome(NOTICE_APPROVAL_UNDONE if unapproved else NOTICE_UNDONE)
 
 
 def view(store: Store, settings: Settings, week_start: date) -> PlanView:

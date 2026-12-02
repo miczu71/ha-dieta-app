@@ -375,10 +375,58 @@ def test_undo_restoring_approved_plan_pushes_again(tmp_path: Path) -> None:
     assert "Plan jest w Cookidoo." in client.get(f"/plan?tydzien={WEEK}").text
 
 
+def test_undo_of_approval_returns_to_draft_and_removes_our_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, store, cloud = _cloud_client(tmp_path)
+    cloud.stored = {"obcy": "Mleko"}
+    pushes: list[bool] = []
+    submit = CookidooPusher.submit
+
+    def spy(self: CookidooPusher, week: date, *, push: bool):  # type: ignore[no-untyped-def]
+        pushes.append(push)
+        return submit(self, week, push=push)
+
+    monkeypatch.setattr(CookidooPusher, "submit", spy)
+    _approved_plan(client)
+    assert any(cloud.calendar.values()) and len(cloud.stored) > 1
+    resp = client.post("/plan/cofnij", data={"tydzien": WEEK})
+    notice = _location(resp)["notice"][0]
+    assert pushes == [True, False]
+    plan = store.plan(date.fromisoformat(WEEK))
+    assert plan is not None and plan.status == "draft"
+    assert cloud.stored == {"obcy": "Mleko"}
+    assert not any(cloud.calendar.values())
+    assert store.cookidoo_pushes(date.fromisoformat(WEEK), "osoba@example.org") == []
+    page = client.get(f"/plan?tydzien={WEEK}&notice={notice}").text
+    assert "Cofnięto zatwierdzenie." in page and 'action="plan/zatwierdz"' in page
+    resp = client.post("/plan/zatwierdz", data={"tydzien": WEEK})
+    assert _location(resp)["notice"] == ["approved"]
+    assert any(cloud.calendar.values())
+    assert "Plan jest w Cookidoo." in client.get(f"/plan?tydzien={WEEK}").text
+
+
+def test_undo_of_approval_without_snapshot_removes_our_entries(tmp_path: Path) -> None:
+    client, store, cloud = _cloud_client(tmp_path)
+    _approved_plan(client)
+    plan = store.plan(date.fromisoformat(WEEK))
+    assert plan is not None
+    store.pop_undo(plan.id)  # jak plan zatwierdzony przed 0.10.0
+    resp = client.post("/plan/cofnij", data={"tydzien": WEEK})
+    notice = _location(resp)["notice"][0]
+    assert "Cofnięto zatwierdzenie." in client.get(f"/plan?tydzien={WEEK}&notice={notice}").text
+    assert store.plan(date.fromisoformat(WEEK)).status == "draft"  # type: ignore[union-attr]
+    assert not any(cloud.calendar.values()) and cloud.stored == {}
+
+
 def test_undo_with_nothing_to_undo_removes_our_entries(tmp_path: Path) -> None:
     client, store, cloud = _cloud_client(tmp_path)
     cloud.stored = {"obcy": "Mleko"}
     _approved_plan(client)
+    plan = store.plan(date.fromisoformat(WEEK))
+    assert plan is not None
+    store.set_plan_status(plan.id, "draft")  # szkic bez migawki, a w Cookidoo zostały nasze wpisy
+    store.pop_undo(plan.id)
     resp = client.post("/plan/cofnij", data={"tydzien": WEEK})
     notice = _location(resp)["notice"][0]
     assert cloud.stored == {"obcy": "Mleko"}

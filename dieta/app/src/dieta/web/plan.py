@@ -41,6 +41,7 @@ NOTICE_TEXT = {
     svc.NOTICE_NO_PLAN: "Najpierw wygeneruj plan na ten tydzień.",
     svc.NOTICE_APPROVED: "Plan zatwierdzony. Zmiany nadal możesz wymieniać, bilans się przelicza.",
     svc.NOTICE_UNDONE: "Cofnięto ostatnią zmianę.",
+    svc.NOTICE_APPROVAL_UNDONE: "Cofnięto zatwierdzenie.",
     svc.NOTICE_NOTHING_TO_UNDO: "Nie ma czego cofnąć.",
     svc.NOTICE_SWAPPED: "Wymieniono.",
     svc.NOTICE_UNCHANGED: "Plan bez zmian.",
@@ -149,13 +150,12 @@ def make_plan_router(
     @router.post("/plan/cofnij")
     def undo(background: BackgroundTasks, tydzien: str = Form("")) -> Response:
         week = week_of(tydzien)
-        was_approved = approved(week)
         notice = svc.undo(store, week).notice
-        if notice == svc.NOTICE_UNDONE:  # cofnięcie wymiany w szkicu nic nie rusza w Cookidoo
+        if notice == svc.NOTICE_APPROVAL_UNDONE:
+            background.add_task(pusher.submit(week, push=False))
+        elif notice == svc.NOTICE_UNDONE:  # cofnięcie wymiany w szkicu nic nie rusza w Cookidoo
             if approved(week):
                 background.add_task(pusher.submit(week, push=True))
-            elif was_approved:
-                background.add_task(pusher.submit(week, push=False))
         elif notice == svc.NOTICE_NOTHING_TO_UNDO and pusher.has_removable(week):
             background.add_task(pusher.submit(week, push=False))
             notice = NOTICE_COOKIDOO_CLEANUP

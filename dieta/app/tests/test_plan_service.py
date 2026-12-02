@@ -1,4 +1,5 @@
 import dataclasses
+import json
 from datetime import date
 from pathlib import Path
 
@@ -143,6 +144,80 @@ def test_undo_restores_previous_contents(tmp_path: Path) -> None:
     assert svc.undo(store, WEEK).notice == svc.NOTICE_UNDONE
     assert (store.plan_sessions(plan.id), store.plan_meals(plan.id)) == before
     assert svc.undo(store, WEEK).notice == svc.NOTICE_NOTHING_TO_UNDO
+
+
+def _contents(store: Store) -> tuple[str, object, object]:
+    plan = store.plan(WEEK)
+    assert plan is not None
+    return plan.status, store.plan_sessions(plan.id), store.plan_meals(plan.id)
+
+
+def test_undo_after_approve_returns_plan_to_draft(tmp_path: Path) -> None:
+    store, settings, _ = _setup(tmp_path)
+    svc.generate(store, settings, WEEK, seed=1)
+    draft = _contents(store)
+    svc.approve(store, WEEK)
+    assert svc.undo(store, WEEK).notice == svc.NOTICE_APPROVAL_UNDONE
+    assert _contents(store)[0] == "draft"
+    assert len(_contents(store)[2]) == len(draft[2])  # type: ignore[arg-type]
+    assert svc.undo(store, WEEK).notice == svc.NOTICE_NOTHING_TO_UNDO
+
+
+def test_undo_of_approved_plan_without_snapshot_only_changes_status(tmp_path: Path) -> None:
+    store, settings, _ = _setup(tmp_path)
+    svc.generate(store, settings, WEEK, seed=1)
+    plan = store.plan(WEEK)
+    assert plan is not None
+    store.set_plan_status(plan.id, "approved")  # jak plan zatwierdzony przed 0.10.0
+    before = _contents(store)
+    assert svc.undo(store, WEEK).notice == svc.NOTICE_APPROVAL_UNDONE
+    assert _contents(store) == ("draft", before[1], before[2])
+    assert svc.undo(store, WEEK).notice == svc.NOTICE_NOTHING_TO_UNDO
+
+
+def test_approve_undo_approve_works_again(tmp_path: Path) -> None:
+    store, settings, _ = _setup(tmp_path)
+    svc.generate(store, settings, WEEK, seed=1)
+    for _ in range(2):
+        assert svc.approve(store, WEEK).notice == svc.NOTICE_APPROVED
+        assert _contents(store)[0] == "approved"
+        assert svc.undo(store, WEEK).notice == svc.NOTICE_APPROVAL_UNDONE
+        assert _contents(store)[0] == "draft"
+
+
+def test_approving_twice_keeps_the_draft_snapshot(tmp_path: Path) -> None:
+    store, settings, _ = _setup(tmp_path)
+    svc.generate(store, settings, WEEK, seed=1)
+    svc.approve(store, WEEK)
+    svc.approve(store, WEEK)
+    plan = store.plan(WEEK)
+    assert plan is not None
+    snapshot = store.pop_undo(plan.id)
+    assert snapshot is not None and json.loads(snapshot)["status"] == "draft"
+    store.save_undo(plan.id, snapshot)
+    assert svc.undo(store, WEEK).notice == svc.NOTICE_APPROVAL_UNDONE
+    assert _contents(store)[0] == "draft"
+
+
+def test_undo_swap_on_approved_plan_then_undo_approval(tmp_path: Path) -> None:
+    store, settings, _ = _setup(tmp_path)
+    svc.generate(store, settings, WEEK, seed=1)
+    svc.approve(store, WEEK)
+    approved = _contents(store)
+    plan = store.plan(WEEK)
+    assert plan is not None
+    for session in store.plan_sessions(plan.id):
+        if svc.swap_session(store, settings, WEEK, session.id, "random").notice == svc.NOTICE_SWAPPED:
+            break
+    else:
+        pytest.fail("żadna sesja się nie wymieniła")
+    assert svc.undo(store, WEEK).notice == svc.NOTICE_UNDONE
+    restored = _contents(store)
+    assert restored[0] == "approved"
+    assert len(restored[2]) == len(approved[2])  # type: ignore[arg-type]
+    assert svc.undo(store, WEEK).notice == svc.NOTICE_APPROVAL_UNDONE
+    after = _contents(store)
+    assert after == ("draft", restored[1], restored[2])
 
 
 def test_swap_changes_contents_or_reports_unchanged(tmp_path: Path) -> None:
