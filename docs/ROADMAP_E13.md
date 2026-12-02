@@ -95,3 +95,8 @@ Odłączenie konta w UI wyłącza wpływ na TDEE bez wydania.
   1180 testów, ruff i mypy czyste (pytest z `--basetemp` w `/dev/shm`, na dysku kontenera bieg przekracza 580 s).
   Niewypchnięte. Drobne do wydania: brak asercji o braku tokenu/URL w błędach `daily_summaries`.
 - Następny: **E13c** (migracja v15; w `activity_day` także `data_until`, `wellness`).
+- 2026-12-02: **E13c ZROBIONE** (`538e828`, plan `docs/PLAN_E13c.md`): migracja v15 (`garmin_account`, `activity_day`
+  z `data_until`, `wellness`), `GarminAccount`/`ActivityDay` + metody `Store`; verifier APPROVE; 1189 testów, ruff
+  i mypy czyste. Niewypchnięte. Dla E13d: settery konta dla nieistniejącego wiersza to ciche no-opy.
+  Ustalenia: disconnect = `delete_garmin_account` (dni zostają); E13f bierze TDEE z Garmina tylko, gdy konto istnieje.
+- Następny: **E13d** (`docs/PLAN_E13d.md`: `garmin_service.py` + `garmin_sync.py`, start z `web/app.py`).
