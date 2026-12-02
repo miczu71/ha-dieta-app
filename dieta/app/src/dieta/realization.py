@@ -8,15 +8,25 @@ do wpisu; przekąski leżą osobno i tylko dodają się do bilansu.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 from . import planner
 from .names import person_name
 from .plan_service import DAY_NAMES, candidates_for, frozen_setup, monday, plan_config
 from .settings import Settings
-from .store import PERSON_IDS, MealLogEntry, PlanMeal, PlanRow, PlanSession, SnackEntry, Store
+from .store import (
+    PERSON_IDS,
+    ActivityDay,
+    MealLogEntry,
+    PlanMeal,
+    PlanRow,
+    PlanSession,
+    SnackEntry,
+    Store,
+)
 from .targets import person_targets
 
 NOTICE_OK = "ok"
@@ -32,6 +42,10 @@ MAX_NAME_CHARS = 80
 MAX_KCAL = 5000.0
 MAX_MACRO = 1000.0
 SNACK_SLOT = "przekaska"  # przekąska: wpis poza slotami planu
+# ``data_until`` z Garmina: ``2030-01-02T23:59:00``, bywa też ze spacją i strefą (``2030-01-01 23:00 +01``)
+_DATA_UNTIL = re.compile(
+    r"\d{4}-\d{2}-\d{2}[T ]((?:[01]\d|2[0-3]):[0-5]\d)(?::\d{2}(?:\.\d+)?)?\s*(?:Z|[+-]\d{2}(?::?\d{2})?)?"
+)
 
 
 @dataclass(frozen=True)
@@ -82,6 +96,12 @@ class PersonDayLog:
     eaten_fat: float
     eaten_carbs: float
     unanswered: int
+    garmin: bool = False  # osoba ma konto Garmin
+    burned_kcal: int | None = None
+    burned_partial: bool = False  # dzień niedomknięty
+    burned_until: str | None = None  # HH:MM, tylko dla cząstkowego
+    steps: int | None = None
+    active_minutes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -105,6 +125,7 @@ class PersonDayTotals:
     target_kcal: float
     unanswered: int
     future: bool
+    burned_kcal: int | None = None  # tylko dzień zamknięty (przed dziś i pełny) z danymi
 
 
 @dataclass(frozen=True)
@@ -115,6 +136,10 @@ class PersonWeek:
     target_kcal: float  # suma celów dni <= dziś
     unanswered: int
     leftover_portions: float
+    garmin: bool = False  # osoba ma konto Garmin
+    burned_kcal: int | None = None  # suma dni z ``burned_kcal``; None = żadnego
+    burned_eaten_kcal: float = 0.0  # zjedzone tylko z tych samych dni
+    burned_days: int = 0
 
 
 @dataclass(frozen=True)
@@ -349,6 +374,36 @@ def unanswered_for(store: Store, day: date, today: date) -> dict[int, int]:
     return _unanswered(store.plan_meals(plan.id), _frozen_own(plan), day, logged)
 
 
+def _activity(store: Store, person_id: int, start: date, end: date) -> dict[date, ActivityDay] | None:
+    """Dni z danymi Garmina (zegarek i spalone > 0); None = osoba bez konta."""
+    if store.garmin_account(person_id) is None:
+        return None
+    return {
+        d.day: d
+        for d in store.activity_days(person_id, start, end)
+        if d.wellness and d.total_kcal and d.total_kcal > 0
+    }
+
+
+def _until_time(data_until: str | None) -> str | None:
+    match = _DATA_UNTIL.fullmatch(data_until or "")
+    return None if match is None else match[1]
+
+
+def _with_burned(person: PersonDayLog, activity: ActivityDay | None) -> PersonDayLog:
+    person = replace(person, garmin=True)
+    if activity is None:
+        return person
+    return replace(
+        person,
+        burned_kcal=activity.total_kcal,
+        burned_partial=not activity.complete,
+        burned_until=None if activity.complete else _until_time(activity.data_until),
+        steps=activity.steps,
+        active_minutes=activity.active_minutes,
+    )
+
+
 def day_log(store: Store, settings: Settings, day: date, today: date) -> DayLog:
     plan = store.plan(monday(day))
     entries = {(e.person_id, e.slot): e for e in store.meal_log(day, day)}
@@ -428,17 +483,17 @@ def day_log(store: Store, settings: Settings, day: date, today: date) -> DayLog:
             continue
         rows: list[MealLogEntry | SnackEntry] = [e for (p, _), e in entries.items() if p == pid]
         rows += [s for s in snacks if s.person_id == pid]
-        people.append(
-            PersonDayLog(
-                person_name(store, settings, pid),
-                float(target.kcal),
-                sum(e.kcal for e in rows),
-                sum(e.protein or 0.0 for e in rows),
-                sum(e.fat or 0.0 for e in rows),
-                sum(e.carbs or 0.0 for e in rows),
-                unanswered[pid],
-            )
+        person = PersonDayLog(
+            person_name(store, settings, pid),
+            float(target.kcal),
+            sum(e.kcal for e in rows),
+            sum(e.protein or 0.0 for e in rows),
+            sum(e.fat or 0.0 for e in rows),
+            sum(e.carbs or 0.0 for e in rows),
+            unanswered[pid],
         )
+        activity = _activity(store, pid, day, day)
+        people.append(person if activity is None else _with_burned(person, activity.get(day)))
     return DayLog(
         day,
         approved is not None and _in_window(day, today),
@@ -490,6 +545,10 @@ def week_balance(store: Store, settings: Settings, week_start: date, today: date
         if target is None:
             people.append(None)
             continue
+        activity = _activity(store, pid, week_start, dates[-1])
+        closed = {
+            d: a.total_kcal for d, a in (activity or {}).items() if d < today and a.complete and a.total_kcal
+        }
         days = tuple(
             PersonDayTotals(
                 i,
@@ -499,9 +558,11 @@ def week_balance(store: Store, settings: Settings, week_start: date, today: date
                 float(target.kcal),
                 unanswered[d][pid],
                 d > today,
+                closed.get(d),
             )
             for i, d in enumerate(dates)
         )
+        burned = [(t.burned_kcal, t.eaten_kcal) for t in days if t.burned_kcal is not None]
         people.append(
             PersonWeek(
                 person_name(store, settings, pid),
@@ -510,6 +571,10 @@ def week_balance(store: Store, settings: Settings, week_start: date, today: date
                 sum(t.target_kcal for t in days if not t.future),
                 sum(t.unanswered for t in days),
                 leftover[pid],
+                activity is not None,
+                sum(b for b, _ in burned) if burned else None,
+                sum(e for _, e in burned),
+                len(burned),
             )
         )
     return WeekBalance(

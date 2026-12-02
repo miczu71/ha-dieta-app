@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% macro por(x) %}{{ ('%.1f' % x).replace('.', ',') }}{% endmacro %}
 {% macro kc(x) %}{{ '%.0f' % x }}{% endmacro %}
+{% macro diff(x) %}{{ '%+d' % (x | round | int) }}{% endmacro %}
 {% block content %}
 <nav class="dz-week" aria-label="Tygodnie">
   <a class="dz-link dz-tap" href="bilans?tydzien={{ v.prev_week.isoformat() }}">Poprzedni tydzień</a>
@@ -23,11 +24,11 @@
 {% set cols = v.people | select | list %}
 <section class="dz-card" aria-label="Bilans tygodnia">
 <table class="dz-table">
-  <caption class="dz-sub">Zjedzone / cel kcal, dzień po dniu</caption>
+  <caption class="dz-sub">Zjedzone / cel kcal, dzień po dniu{% if cols | selectattr('garmin') | list %}; spalone wg Garmina i różnica zjedzone − spalone{% endif %}</caption>
   <thead>
     <tr>
       <th scope="col">Dzień</th>
-      {% for pw in cols %}<th scope="col">{{ pw.label }}</th>{% endfor %}
+      {% for pw in cols %}<th scope="col">{{ pw.label }}</th>{% if pw.garmin %}<th scope="col">{{ pw.label }}: spalone</th>{% endif %}{% endfor %}
     </tr>
   </thead>
   <tbody>
@@ -45,6 +46,16 @@
           {% endif %}
           {% if t.unanswered %}<span class="dz-sub">bez odp.: {{ t.unanswered }}</span>{% endif %}
         </td>
+        {% if pw.garmin %}
+        <td>
+          {% if t.burned_kcal is none %}
+          <span class="dz-num">—</span>
+          {% else %}
+          <span class="dz-num">{{ t.burned_kcal }}</span>
+          <p class="dz-sub dz-num">różnica {{ diff(t.eaten_kcal - t.burned_kcal) }}</p>
+          {% endif %}
+        </td>
+        {% endif %}
       {% endfor %}
     </tr>
   {% endfor %}
@@ -57,15 +68,26 @@
         <span class="dz-num">{{ kc(pw.eaten_kcal) }} / {{ kc(pw.target_kcal) }}</span>
         {% if pw.target_kcal %}<span class="dz-sub dz-num">odchylenie {{ '%+.0f' % ((pw.eaten_kcal - pw.target_kcal) / pw.target_kcal * 100) }} %</span>{% endif %}
       </td>
+      {% if pw.garmin %}
+      <td>
+        {% if pw.burned_kcal is none %}
+        <span class="dz-num">—</span>
+        {% else %}
+        <span class="dz-num">{{ pw.burned_kcal }}</span>
+        <p class="dz-sub dz-num">różnica {{ diff(pw.burned_eaten_kcal - pw.burned_kcal) }}</p>
+        <p class="dz-sub dz-num">z {{ pw.burned_days }} {{ "dnia" if pw.burned_days == 1 else "dni" }}</p>
+        {% endif %}
+      </td>
+      {% endif %}
       {% endfor %}
     </tr>
     <tr>
       <th scope="row">Bez odpowiedzi</th>
-      {% for pw in cols %}<td class="dz-num">{{ pw.unanswered }}</td>{% endfor %}
+      {% for pw in cols %}<td class="dz-num">{{ pw.unanswered }}</td>{% if pw.garmin %}<td></td>{% endif %}{% endfor %}
     </tr>
     <tr>
       <th scope="row">Zostało porcji</th>
-      {% for pw in cols %}<td class="dz-num">{{ por(pw.leftover_portions) }}</td>{% endfor %}
+      {% for pw in cols %}<td class="dz-num">{{ por(pw.leftover_portions) }}</td>{% if pw.garmin %}<td></td>{% endif %}{% endfor %}
     </tr>
   </tfoot>
 </table>

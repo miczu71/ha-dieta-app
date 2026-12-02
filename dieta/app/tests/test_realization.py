@@ -7,7 +7,7 @@ from test_web_plan import _demo
 from dieta import plan_service as svc
 from dieta import realization as rz
 from dieta.settings import Settings
-from dieta.store import NewPlanMeal, NewPlanSession, Store
+from dieta.store import ActivityDay, GarminAccount, NewPlanMeal, NewPlanSession, Store
 
 WEEK = date(2026, 11, 23)  # poniedziałek
 TODAY = date(2026, 11, 25)  # środa
@@ -285,3 +285,123 @@ def test_logged_row_stays_visible_after_own_mode_off(tmp_path: Path) -> None:
     store.set_own_slots(1, [])
     (row,) = rz.day_log(store, settings, day, TODAY).own
     assert (row.own, row.status, row.budget_kcal) == (False, "skipped", None)
+
+
+def _activity(
+    day: date,
+    total: int | None = 2400,
+    *,
+    complete: bool = True,
+    wellness: bool = True,
+    until: str | None = None,
+    steps: int | None = 9000,
+    minutes: int | None = 45,
+) -> ActivityDay:
+    return ActivityDay(day, total, None, None, steps, minutes, wellness, until, complete, 0)
+
+
+def _link(store: Store, person_id: int = 1, status: str = "linked") -> None:
+    store.save_garmin_account(
+        GarminAccount(person_id, "SYNTH-KEY", None, None, status, None, None)  # type: ignore[arg-type]
+    )
+
+
+def test_garmin_fields_empty_without_account(tmp_path: Path) -> None:
+    store, settings = _setup(tmp_path)
+    store.upsert_activity_days(1, [_activity(WEEK), _activity(TODAY, complete=False)])
+    for day in (WEEK, TODAY):
+        p1 = rz.day_log(store, settings, day, TODAY).people[0]
+        assert p1 is not None
+        assert (p1.garmin, p1.burned_kcal, p1.burned_partial) == (False, None, False)
+        assert (p1.burned_until, p1.steps, p1.active_minutes) == (None, None, None)
+    week = rz.week_balance(store, settings, WEEK, TODAY).people[0]
+    assert week is not None
+    assert (week.garmin, week.burned_kcal, week.burned_eaten_kcal, week.burned_days) == (False, None, 0, 0)
+    assert all(d.burned_kcal is None for d in week.days)
+
+
+def test_garmin_closed_day_and_second_person_untouched(tmp_path: Path) -> None:
+    store, settings = _setup(tmp_path)
+    _link(store)
+    store.upsert_activity_days(1, [_activity(WEEK, until="2026-11-23T23:59:00", steps=0, minutes=0)])
+    store.upsert_activity_days(2, [_activity(WEEK)])
+    p1, p2 = rz.day_log(store, settings, WEEK, TODAY).people
+    assert p1 is not None and p2 is not None
+    assert (p1.garmin, p1.burned_kcal, p1.burned_partial, p1.burned_until) == (True, 2400, False, None)
+    assert (p1.steps, p1.active_minutes) == (0, 0)
+    assert (p2.garmin, p2.burned_kcal) == (False, None)
+    w1, w2 = rz.week_balance(store, settings, WEEK, TODAY).people
+    assert w1 is not None and w2 is not None
+    assert [d.burned_kcal for d in w1.days] == [2400, None, None, None, None, None, None]
+    assert (w2.garmin, w2.burned_kcal, w2.burned_days) == (False, None, 0)
+
+
+def test_garmin_account_without_rows(tmp_path: Path) -> None:
+    store, settings = _setup(tmp_path)
+    _link(store)
+    p1 = rz.day_log(store, settings, WEEK, TODAY).people[0]
+    assert p1 is not None and (p1.garmin, p1.burned_kcal, p1.steps) == (True, None, None)
+    week = rz.week_balance(store, settings, WEEK, TODAY).people[0]
+    assert week is not None
+    assert (week.garmin, week.burned_kcal, week.burned_eaten_kcal, week.burned_days) == (True, None, 0, 0)
+
+
+@pytest.mark.parametrize(
+    ("until", "expected"),
+    [
+        ("2026-11-25T14:30:00", "14:30"),
+        ("2026-11-25 23:00 +01", "23:00"),
+        ("2026-11-25T08:05:00.0", "08:05"),
+        ("smiec", None),
+        ("2026-11-25T99:00:00", None),
+        ("14:30", None),
+        (None, None),
+    ],
+)
+def test_garmin_partial_day_until(tmp_path: Path, until: str | None, expected: str | None) -> None:
+    store, settings = _setup(tmp_path)
+    _link(store)
+    store.upsert_activity_days(1, [_activity(TODAY, 1100, complete=False, until=until)])
+    p1 = rz.day_log(store, settings, TODAY, TODAY).people[0]
+    assert p1 is not None
+    assert (p1.burned_kcal, p1.burned_partial, p1.burned_until) == (1100, True, expected)
+
+
+@pytest.mark.parametrize(("total", "wellness"), [(2400, False), (None, True), (0, True)])
+def test_garmin_row_without_data(tmp_path: Path, total: int | None, wellness: bool) -> None:
+    store, settings = _setup(tmp_path)
+    _link(store)
+    store.upsert_activity_days(
+        1, [_activity(WEEK, total, wellness=wellness, complete=False, until="2026-11-23T10:00:00")]
+    )
+    p1 = rz.day_log(store, settings, WEEK, TODAY).people[0]
+    assert p1 is not None
+    assert (p1.burned_kcal, p1.burned_partial, p1.burned_until) == (None, False, None)
+    assert (p1.steps, p1.active_minutes) == (None, None)
+    week = rz.week_balance(store, settings, WEEK, TODAY).people[0]
+    assert week is not None and (week.burned_kcal, week.burned_days) == (None, 0)
+
+
+def test_garmin_week_sums_only_closed_days_with_data(tmp_path: Path) -> None:
+    store, settings = _setup(tmp_path)
+    _link(store, status="reconnect")  # stare dane nadal widoczne
+    tuesday = WEEK + timedelta(days=1)
+    rz.mark(store, settings, WEEK, 1, "dinner", "substitute", TODAY, name="Pizza", kcal=600.0)
+    rz.mark(store, settings, tuesday, 1, "dinner", "substitute", TODAY, name="Pizza", kcal=700.0)
+    rz.mark(store, settings, TODAY, 1, "dinner", "substitute", TODAY, name="Pizza", kcal=800.0)
+    store.upsert_activity_days(
+        1,
+        [
+            _activity(WEEK, 2400),
+            _activity(tuesday, 1500, complete=False),  # przeszły, niedomknięty
+            _activity(TODAY, 900),  # dziś, nawet z complete
+            _activity(TODAY + timedelta(days=1), 100),
+        ],
+    )
+    week = rz.week_balance(store, settings, WEEK, TODAY).people[0]
+    assert week is not None
+    assert [d.burned_kcal for d in week.days] == [2400, None, None, None, None, None, None]
+    assert (week.burned_kcal, week.burned_eaten_kcal, week.burned_days) == (2400, 600.0, 1)
+    assert week.eaten_kcal == 2100.0
+    past = rz.day_log(store, settings, tuesday, TODAY).people[0]
+    assert past is not None and (past.burned_kcal, past.burned_partial) == (1500, True)

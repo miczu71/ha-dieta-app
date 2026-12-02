@@ -1,3 +1,4 @@
+import re
 from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
 from html.parser import HTMLParser
@@ -13,7 +14,15 @@ from dieta.estimate import NutritionSeed, load_nutrition_seed
 from dieta.nutrition_lookup import NutritionValue, fill_ingredient_nutrition
 from dieta.settings import Settings
 from dieta.sources.base import RawIngredient, Recipe
-from dieta.store import Profile, RecipeMeta, SnackEntry, Store, TemplateItem
+from dieta.store import (
+    ActivityDay,
+    GarminAccount,
+    Profile,
+    RecipeMeta,
+    SnackEntry,
+    Store,
+    TemplateItem,
+)
 from dieta.web.app import create_app
 
 
@@ -279,6 +288,98 @@ def test_out_of_range_dates_do_not_crash(tmp_path: Path) -> None:
     assert client.get("/bilans?tydzien=9999-12-27").status_code == 200
     resp = client.post("/dzis/odhacz", data={"dzien": date.today().isoformat(), "osoba": "9" * 5000})
     assert resp.status_code == 303
+
+
+def _activity(day: date, total: int, *, complete: bool = True, until: str | None = None) -> ActivityDay:
+    return ActivityDay(day, total, None, None, 0, None, True, until, complete, 0)
+
+
+def _link(store: Store, status: str = "linked") -> None:
+    store.save_garmin_account(
+        GarminAccount(1, "SYNTH-KEY", None, None, status, None, None)  # type: ignore[arg-type]
+    )
+
+
+def _bilans_rows(html: str) -> dict[str, list[str]]:
+    """Wiersze tabeli bilansu: nagłówek wiersza -> teksty komórek (bez zbędnych odstępów)."""
+    rows: dict[str, list[str]] = {}
+    for chunk in html.split("<tr")[1:]:
+        cells = [
+            " ".join(re.sub(r"<[^>]+>", " ", c).split())
+            for c in re.findall(r"<t[hd]\b[^>]*>(.*?)</t[hd]>", chunk, re.S)
+        ]
+        rows[cells[0]] = cells[1:]
+    return rows
+
+
+def test_without_garmin_account_nothing_about_burned(tmp_path: Path) -> None:
+    client, store = _client(tmp_path)
+    _demo(store)
+    store.upsert_activity_days(1, [_activity(date.today(), 2400, complete=False)])
+    for url in ("/dzis", "/bilans"):
+        text = client.get(url).text
+        assert "Spalone" not in text and "spalone" not in text
+
+
+def test_dzis_garmin_account_without_data_shows_dash(tmp_path: Path) -> None:
+    client, store = _client(tmp_path)
+    _demo(store)
+    _link(store)
+    text = client.get("/dzis").text
+    assert text.count("Spalone wg Garmina") == 1  # tylko osoba z kontem
+    assert "Spalone wg Garmina: —" in text
+    assert "zjedzone − spalone" not in text
+
+
+@pytest.mark.parametrize(
+    ("suffix", "shown"),
+    [("T23:00:00", " (do 23:00)"), (" 23:00 +01", " (do 23:00)"), ("?", "")],
+)
+def test_dzis_garmin_partial_today(tmp_path: Path, suffix: str, shown: str) -> None:
+    client, store = _client(tmp_path)
+    _demo(store)
+    _link(store, "reconnect")
+    today = date.today()
+    store.upsert_activity_days(1, [_activity(today, 1100, complete=False, until=today.isoformat() + suffix)])
+    store.save_entries([], [(SnackEntry(None, today, 1, "Baton", 222.0, None, None, None), [])])
+    text = " ".join(client.get("/dzis").text.split())
+    assert f"Spalone wg Garmina: 1100 kcal{shown} · zjedzone − spalone: -878 kcal · kroki: 0</p>" in text
+    assert "aktywność" not in text
+
+
+def test_bilans_garmin_column(tmp_path: Path) -> None:
+    client, store = _client(tmp_path)
+    _demo(store)
+    _link(store)
+    week = _week() - timedelta(days=7)  # miniony tydzień: wszystkie dni zamknięte
+    store.save_entries([], [(SnackEntry(None, week, 1, "Baton", 222.0, None, None, None), [])])
+    store.save_entries(
+        [], [(SnackEntry(None, week + timedelta(days=1), 1, "Baton", 500.0, None, None, None), [])]
+    )
+    store.upsert_activity_days(
+        1, [_activity(week, 2400), _activity(week + timedelta(days=1), 1500, complete=False)]
+    )
+    html = client.get(f"/bilans?tydzien={week.isoformat()}").text
+    assert html.count(": spalone</th>") == 1
+    assert "spalone wg Garmina" in html
+    rows = _bilans_rows(html)
+    monday_row, tuesday_row = list(rows)[1], list(rows)[2]
+    assert len(rows[monday_row]) == 3
+    assert rows[monday_row][1] == "2400 różnica -2178"
+    assert rows[tuesday_row][1] == "—"
+    assert rows["Tydzień"][1] == "2400 różnica -2178 z 1 dnia"
+    assert rows["Bez odpowiedzi"][1] == "" and rows["Zostało porcji"][1] == ""
+
+
+def test_bilans_garmin_today_and_future_are_dash(tmp_path: Path) -> None:
+    client, store = _client(tmp_path)
+    _demo(store)
+    _link(store)
+    store.upsert_activity_days(1, [_activity(date.today(), 900)])
+    rows = _bilans_rows(client.get(f"/bilans?tydzien={_week().isoformat()}").text)
+    days = list(rows)[1:8]
+    assert [rows[d][1] for d in days] == ["—"] * 7
+    assert rows["Tydzień"][1] == "—"
 
 
 class _Form(HTMLParser):

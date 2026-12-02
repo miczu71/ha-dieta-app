@@ -2,6 +2,7 @@
 {% from "_szablony.html" import template_picker %}
 {% macro por(x) %}{{ ('%.1f' % x).replace('.', ',') }}{% endmacro %}
 {% macro kc(x) %}{{ '%.0f' % x }}{% endmacro %}
+{% macro diff(x) %}{{ '%+d' % (x | round | int) }}{% endmacro %}
 {% macro hidden(pid, slot) %}
 <input type="hidden" name="dzien" value="{{ v.day.isoformat() }}">
 <input type="hidden" name="osoba" value="{{ pid }}">
@@ -45,6 +46,9 @@
     {% if p.unanswered %}<span class="dz-chip dz-chip--plain">bez odpowiedzi: {{ p.unanswered }}</span>{% endif %}
   </div>
   <p class="dz-sub dz-num">Białko {{ por(p.eaten_protein) }} g · tłuszcz {{ por(p.eaten_fat) }} g · węglowodany {{ por(p.eaten_carbs) }} g</p>
+  {% if p.garmin %}
+  <p class="dz-sub dz-num">Spalone wg Garmina: {% if p.burned_kcal is none %}—{% else %}{{ p.burned_kcal }} kcal{% if p.burned_partial and p.burned_until %} (do {{ p.burned_until }}){% endif %} · zjedzone − spalone: {{ diff(p.eaten_kcal - p.burned_kcal) }} kcal{% if p.steps is not none %} · kroki: {{ p.steps }}{% endif %}{% if p.active_minutes is not none %} · aktywność: {{ p.active_minutes }} min{% endif %}{% endif %}</p>
+  {% endif %}
   {% endfor %}
 </section>
 {% endif %}
