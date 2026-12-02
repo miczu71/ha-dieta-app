@@ -76,7 +76,12 @@ Na każdym etapie: ruff, mypy i pytest w `dieta/app`, verifier ACCEPT. Na żywo 
 
 ## Stan
 **C3 ZROBIONE 2026-12-02** (`c244c95`, plan `docs/PLAN_E11_C3.md`): `cookidoo_push.py`, banery w Planie, „Wyślij
-ponownie”. Verifier APPROVE. Następne: simplify → code-review → wydanie 0.8.0.
+ponownie”. Verifier APPROVE. `simplify` zrobione (fabryka klienta,
+`is_past_week`, `has_removable`; 1093 testy). **Następne: code-review → wydanie 0.8.0** (baza `4e23016..HEAD`,
+tagu `v0.7.0` nie ma lokalnie).
+Odłożone z simplify (do oceny w code-review): `_search` liczy wygasłe `crawl_skip` jako znane (bez TTL
+`catalog._skip_active`); `list_urls` pyta Cookidoo także przy wyczerpanym limicie; sync usuwa i dodaje wszystko
+od nowa; pętla zamiennika w planerze zdublowana z `_apply_discovery`.
 Znane, nieblokujące: utracona odpowiedź po udanym dodaniu → duplikat pozycji / osierocony wpis; ten sam przepis
 dodany przez usera po naszym zapisie znika z naszym; nocny crawl i zapis planu bez wspólnej blokady.
 Do sprawdzenia na żywo: format `calendar_week` (id dnia = data ISO, id przepisów) i odpowiedź `add_additional_items`.

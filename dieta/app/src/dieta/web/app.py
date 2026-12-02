@@ -21,10 +21,9 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
 from .. import nutrition, push, zepp
-from ..cookidoo import CookidooClient
 from ..cookidoo_push import CookidooPusher
 from ..names import person_name, validate_name
-from ..pipeline import CrawlRunner, default_crawl_runner
+from ..pipeline import CrawlRunner, cookidoo_client_factory, default_crawl_runner
 from ..plan_service import monday, plan_config
 from ..planner import SLOT_NAMES_PL, SLOTS
 from ..settings import Settings
@@ -156,15 +155,6 @@ async def _nightly(settings: Settings, runner: SyncRunner, crawl_runner: CrawlRu
             log.warning("nocny crawl katalogu zakończony błędem: %s", type(exc).__name__)
 
 
-def default_cookidoo_pusher(settings: Settings, store: Store) -> CookidooPusher:
-    """Prawdziwy zapis do Cookidoo: nowy klient (i sesja) na każdy sync."""
-
-    def client() -> CookidooClient:
-        return CookidooClient(store, settings.cookidoo_email, settings.cookidoo_password, today=date.today())
-
-    return CookidooPusher(store, settings, client)
-
-
 def create_app(
     settings: Settings,
     *,
@@ -178,7 +168,7 @@ def create_app(
     zepp_service = ZeppService(store, http=zepp_http or zepp.default_http, now=zepp_now or time.time)
     runner = sync_runner or default_runner(settings, store)
     crawler = crawl_runner or default_crawl_runner(settings, store)
-    pusher = cookidoo_pusher or default_cookidoo_pusher(settings, store)
+    pusher = cookidoo_pusher or CookidooPusher(store, settings, cookidoo_client_factory(settings, store))
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:

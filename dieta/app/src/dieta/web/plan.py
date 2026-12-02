@@ -144,7 +144,7 @@ def make_plan_router(
         notice = svc.undo(store, week).notice
         if notice == svc.NOTICE_UNDONE:  # sync sam wypchnie tylko przywrócony plan zatwierdzony
             background.add_task(pusher.submit(week, push=True))
-        elif notice == svc.NOTICE_NOTHING_TO_UNDO and pusher.enabled and pusher.has_removable(week):
+        elif notice == svc.NOTICE_NOTHING_TO_UNDO and pusher.has_removable(week):
             background.add_task(pusher.submit(week, push=False))
             notice = NOTICE_COOKIDOO_CLEANUP
         return go(week, notice)

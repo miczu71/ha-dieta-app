@@ -335,14 +335,22 @@ def estimate_nutrition(
     return stats
 
 
+def cookidoo_client_factory(settings: Settings, store: Store) -> Callable[[], CookidooClient]:
+    """Nowy klient Cookidoo (i sesja) na każde wywołanie: nocny import i zapis planu."""
+
+    def client() -> CookidooClient:
+        return CookidooClient(store, settings.cookidoo_email, settings.cookidoo_password, today=date.today())
+
+    return client
+
+
 def default_crawl_runner(settings: Settings, store: Store) -> CrawlRunner:
     """Prawdziwy potok (sieć, LLM z opcji); jeden przebieg naraz (nocny i ręczny nie nakładają się)."""
     lock = threading.Lock()
     if settings.cookidoo_configured:
         store.clear_cookidoo_block()  # zmiana opcji restartuje add-on: nowe dane logowania od razu
 
-    def cookidoo_client() -> CookidooClient:
-        return CookidooClient(store, settings.cookidoo_email, settings.cookidoo_password, today=date.today())
+    cookidoo_client = cookidoo_client_factory(settings, store)
 
     def run(source: str | None = None) -> dict[str, CrawlResult]:
         with lock:

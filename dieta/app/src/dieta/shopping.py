@@ -341,6 +341,10 @@ def _empty(week_start: date, notice: Notice) -> ShoppingList:
     return ShoppingList(week_start, notice, (), (), (), 0.0, 0.0)
 
 
+def is_past_week(week_start: date, today: date) -> bool:
+    return today >= week_start + timedelta(days=WEEK_DAYS)
+
+
 def shopping_list(store: Store, settings: Settings, week_start: date, today: date) -> ShoppingList:
     """Lista z zatwierdzonego planu: bieżący tydzień tylko od sesji o ``start_day`` ≥ dziś."""
     plan = store.plan(week_start)
@@ -348,7 +352,7 @@ def shopping_list(store: Store, settings: Settings, week_start: date, today: dat
         return _empty(week_start, "no_plan")
     if plan.status != "approved":
         return _empty(week_start, "not_approved")
-    if today >= week_start + timedelta(days=WEEK_DAYS):
+    if is_past_week(week_start, today):
         return _empty(week_start, "past_week")
 
     ctx = build_context(store, today, week_start)

@@ -18,7 +18,7 @@ from typing import Literal, Protocol
 
 from dieta.match import DEFAULT_BASICS
 from dieta.settings import Settings
-from dieta.shopping import WEEK_DAYS, line_qty, line_title, shopping_list
+from dieta.shopping import is_past_week, line_qty, line_title, shopping_list
 from dieta.sources.cookidoo import URL_PREFIX, CookidooError
 from dieta.store import CookidooPush, PlanSession, Store
 
@@ -60,10 +60,6 @@ def _signature(sessions: list[PlanSession]) -> str:
     return json.dumps(sorted((s.slot, s.start_day, s.days, s.recipe_id) for s in sessions))
 
 
-def _past_week(week: date, today: date) -> bool:
-    return today >= week + timedelta(days=WEEK_DAYS)
-
-
 class CookidooPusher:
     def __init__(
         self,
@@ -103,7 +99,7 @@ class CookidooPusher:
 
     def has_removable(self, week: date) -> bool:
         """Czy są nasze wpisy, które sync by usunął (pozycje i kalendarz od dziś)."""
-        return bool(self._removable(week, self._today()))
+        return self.enabled and bool(self._removable(week, self._today()))
 
     def status(self, week: date) -> PushStatus | None:
         if not self.enabled:
@@ -121,7 +117,7 @@ class CookidooPusher:
         sent = self._store.get_meta(SIG_PREFIX + week.isoformat())
         if sent == _signature(self._store.plan_sessions(plan.id)):
             return PushStatus("ok")
-        return None if _past_week(week, today) else PushStatus("pending")
+        return None if is_past_week(week, today) else PushStatus("pending")
 
     def sync(self, week: date, *, push: bool) -> None:
         """Usuwa nasze wpisy tygodnia i (``push``, plan zatwierdzony) zapisuje aktualne. Nie rzuca."""
@@ -163,7 +159,7 @@ class CookidooPusher:
         calendar: Calendar = {}
         names: list[str] = []
         plan = self._store.plan(week)
-        if push and plan is not None and plan.status == "approved" and not _past_week(week, today):
+        if push and plan is not None and plan.status == "approved" and not is_past_week(week, today):
             sessions = self._store.plan_sessions(plan.id)
             signature = _signature(sessions)
             calendar = self._calendar(week, today, sessions)
