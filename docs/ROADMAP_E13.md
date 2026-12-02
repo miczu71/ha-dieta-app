@@ -137,3 +137,8 @@ Odłączenie konta w UI wyłącza wpływ na TDEE bez wydania.
   w poziomie, „Dziś” i „Bilans” bez konta bez zmian, konsola bez błędów.
 - **Otwarte (czeka na osobę 1):** wklejenie klucza w profilu → weryfikacja z sekcji „Weryfikacja” (liczba dni,
   „TDEE: Garmin”, „Spalone wg Garmina” na „Dziś”, kolumna w „Bilansie”, dzisiejsza wartość rośnie po synchronizacji).
+- 2026-12-02: **E13 ZAMKNIĘTA.** Konto osoby 1 podłączone przez formularz ingress (na prośbę użytkownika, skryptem
+  `~/dev/garmin-spike/connect.py` przez `secret-run garmin,ha`). Na żywo: 31 dni, „TDEE: Garmin, średnia 14 dni (14 dni)”,
+  „Spalone wg Garmina … (do HH:MM)” na „Dziś”, kolumna spalone w „Bilansie” (bez wpisów: bez różnicy), „Synchronizuj
+  teraz” działa, konsola bez błędów. Nie zaobserwowano wzrostu dzisiejszej wartości (zegarek nie dosłał nowych danych)
+  ani godzinnego przebiegu pętli w tle.
