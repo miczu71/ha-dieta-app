@@ -5,15 +5,16 @@ Schemat wersjonowany przez ``PRAGMA user_version``; kolejne migracje dopisujemy 
 """
 
 import calendar
+import itertools
 import json
 import shutil
 import sqlite3
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field, fields
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, ClassVar, Literal, cast
 
 from dieta.dictionary import Durability, normalize_name
 from dieta.match import Familiarity, familiarity
@@ -755,14 +756,37 @@ def _check_person(person_id: int) -> None:
         raise ValueError(f"person_id must be one of {PERSON_IDS}, got {person_id}")
 
 
+_WRITE_ACTIONS = frozenset({sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE})
+
+
 class _CountingConnection(sqlite3.Connection):
-    """Połączenie liczące zatwierdzone bloki ``with conn`` (zapisy), do unieważniania cache."""
+    """Połączenie liczące zatwierdzone bloki ``with conn`` (zapisy), do unieważniania cache.
+
+    Zapisywane tabele zgłasza sam SQLite (authorizer przy kompilacji zapytania), więc żadna metoda
+    zapisu nie musi ich deklarować; po commicie każda dostaje nowy, niepowtarzalny stempel.
+    """
 
     commits = 0
+    table_stamps: ClassVar[dict[str, int]] = {}
+    _ticks: ClassVar[Iterator[int]] = itertools.count(1)
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        written: set[str] = set()
+
+        def note(action: int, table: str | None, *_: str | None) -> int:
+            if action in _WRITE_ACTIONS and table is not None:
+                written.add(table)
+            return sqlite3.SQLITE_OK
+
+        self._written = written
+        self.set_authorizer(note)
 
     def __exit__(self, *args: Any) -> Literal[False]:
         super().__exit__(*args)
         _CountingConnection.commits += 1
+        for table in self._written:
+            _CountingConnection.table_stamps[table] = next(_CountingConnection._ticks)
         return False
 
 
@@ -810,6 +834,18 @@ class Store:
         value = build()
         self.cache[slot] = (full_key, value)
         return value
+
+    def _cached_rows[T](self, slot: str, tables: tuple[str, ...], build: Callable[[], list[T]]) -> list[T]:
+        """Wiersze (niemutowalne) pamiętane do zapisu w którejś z ``tables``; zwraca kopię listy.
+
+        ``tables`` musi zawierać wszystkie tabele czytane przez ``build``. Ten sam warunek jednego
+        procesu co przy ``data_version``.
+        """
+        key = tuple(_CountingConnection.table_stamps.get(t, 0) for t in tables)
+        cached = self.cache.get(slot)
+        if cached is None or cached[0] != key:
+            cached = self.cache[slot] = (key, build())
+        return list(cached[1])
 
     def person_names(self) -> dict[int, str]:
         """Nazwy wpisane w UI (tylko istniejące wpisy)."""
@@ -1241,6 +1277,9 @@ class Store:
             )
 
     def purchases(self) -> list[Purchase]:
+        return self._cached_rows("purchases", ("purchase",), self._read_purchases)
+
+    def _read_purchases(self) -> list[Purchase]:
         with closing(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT code, chain, name, names_json, purchases, spend, first, last, dates_json, category, "
@@ -1330,6 +1369,9 @@ class Store:
             conn.execute(sql, (code, ingredient_id, status, source_name))
 
     def mappings(self) -> list[MappingRow]:
+        return self._cached_rows("mappings", ("mapping", "purchase", "ingredient"), self._read_mappings)
+
+    def _read_mappings(self) -> list[MappingRow]:
         with closing(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT m.code, p.name, m.status, i.name, i.durability, m.source_name "
@@ -1383,6 +1425,9 @@ class Store:
             )
 
     def catalog_items(self) -> list[CatalogItem]:
+        return self._cached_rows("catalog_items", ("catalog_item",), self._read_catalog_items)
+
+    def _read_catalog_items(self) -> list[CatalogItem]:
         with closing(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT ean, name, brand, size, size_unit, price, observed_at FROM catalog_item ORDER BY ean"
@@ -1648,6 +1693,22 @@ class Store:
             ).fetchall()
         return [(text, name) for text, name in rows]
 
+    def recipe_ingredient_names_many(
+        self, recipe_ids: Iterable[int]
+    ) -> dict[int, list[tuple[str, str | None]]]:
+        """``recipe_ingredient_names`` dla wielu przepisów jednym zapytaniem; klucz dla każdego id."""
+        result: dict[int, list[tuple[str, str | None]]] = {rid: [] for rid in recipe_ids}
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT ri.recipe_id, ri.text, i.name FROM recipe_ingredient ri "
+                "LEFT JOIN ingredient i ON i.id = ri.ingredient_id "
+                "WHERE ri.recipe_id IN (SELECT value FROM json_each(?)) ORDER BY ri.recipe_id, ri.pos",
+                (json.dumps(list(result)),),  # jeden parametr: bez limitu zmiennych SQLite
+            ).fetchall()
+        for recipe_id, text, name in rows:
+            result[recipe_id].append((text, name))
+        return result
+
     def _recipe_rows(
         self,
         where: str,
@@ -1898,6 +1959,14 @@ class Store:
 
     def recipe_lines(self, recipe_id: int) -> list[RecipeLine]:
         return self._line_rows("ri.recipe_id = ?", (recipe_id,))
+
+    def recipe_lines_many(self, recipe_ids: Iterable[int]) -> dict[int, list[RecipeLine]]:
+        """``recipe_lines`` dla wielu przepisów jednym zapytaniem; klucz dla każdego id."""
+        result: dict[int, list[RecipeLine]] = {rid: [] for rid in recipe_ids}
+        where = "ri.recipe_id IN (SELECT value FROM json_each(?))"
+        for line in self._line_rows(where, (json.dumps(list(result)),)):
+            result[line.recipe_id].append(line)
+        return result
 
     def lines_without_amount(self) -> list[RecipeLine]:
         """Linie bez ilości i bez ``grams_assumed`` w przepisach do estymacji."""

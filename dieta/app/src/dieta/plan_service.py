@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import random
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import date, timedelta
 
@@ -18,7 +18,7 @@ from .names import person_name
 from .profile import IngredientStat
 from .settings import WEEKDAYS, Settings
 from .shopping import Context, build_context, line_grams
-from .store import PERSON_IDS, NewPlanMeal, NewPlanSession, PlanRow, RecipeRow, Store
+from .store import PERSON_IDS, NewPlanMeal, NewPlanSession, PlanRow, RecipeLine, RecipeRow, Store
 from .sync import stats
 from .targets import person_targets
 
@@ -129,17 +129,17 @@ def _kcal_ok(r: RecipeRow) -> bool:
     return source_ok and None not in (r.kcal, r.protein, r.carbs, r.fat)
 
 
-def _main_ingredient(store: Store, recipe_id: int) -> str | None:
-    for _text, name in store.recipe_ingredient_names(recipe_id):
+def _main_ingredient(names: Iterable[tuple[str, str | None]]) -> str | None:
+    for _text, name in names:
         if name is not None and name not in DEFAULT_BASICS:
             return name
     return None
 
 
-def _home_ratio(store: Store, ctx: Context, home: frozenset[str], recipe_id: int) -> float:
+def _home_ratio(recipe_lines: Iterable[RecipeLine], ctx: Context, home: frozenset[str]) -> float:
     """Udział masy linii „w domu” w masie wszystkich linii przepisu z masą; bez mas — udział liczby linii."""
     lines: list[tuple[bool, float | None]] = []
-    for ln in store.recipe_lines(recipe_id):
+    for ln in recipe_lines:
         got = line_grams(ln, ctx)
         if got is not None:
             lines.append((got[1] in home, got[2]))
@@ -151,7 +151,7 @@ def _home_ratio(store: Store, ctx: Context, home: frozenset[str], recipe_id: int
     return sum(1 for h, _ in lines if h) / len(lines)
 
 
-def _candidate(store: Store, r: RecipeRow, home_of: Callable[[int], float]) -> planner.Candidate:
+def _candidate(r: RecipeRow, main_ingredient: str | None, home_ratio: float) -> planner.Candidate:
     return planner.Candidate(
         id=r.id,
         title=r.title,
@@ -164,60 +164,78 @@ def _candidate(store: Store, r: RecipeRow, home_of: Callable[[int], float]) -> p
         storage_days=r.storage_days,
         familiarity=r.familiarity.ratio,
         liked=r.liked,
-        main_ingredient=_main_ingredient(store, r.id),
+        main_ingredient=main_ingredient,
         dismissed=r.dismissed,
-        home_ratio=home_of(r.id),
+        home_ratio=home_ratio,
         cookidoo=r.source == "cookidoo",
     )
 
 
 def _home_ratio_fn(
-    store: Store, settings: Settings, stat_map: Mapping[str, IngredientStat]
+    store: Store, settings: Settings, stat_map: Mapping[str, IngredientStat], recipe_ids: Iterable[int] = ()
 ) -> Callable[[int], float]:
     """Udział „w domu” liczony tylko w trybie „taniej” (planner czyta go wyłącznie wtedy)."""
     if not settings.cheaper_mode:
         return lambda _rid: 0.0
     ctx = build_context(store)
     home = frozenset(n for n, s in stat_map.items() if s.at_home)
-    return lambda rid: _home_ratio(store, ctx, home, rid)
+    loaded = store.recipe_lines_many(recipe_ids)
+
+    def ratio(rid: int) -> float:
+        return _home_ratio(loaded[rid] if rid in loaded else store.recipe_lines(rid), ctx, home)
+
+    return ratio
 
 
 def _stat_map(store: Store, settings: Settings) -> dict[str, IngredientStat]:
     return {s.ingredient: s for s in stats(store, settings, date.today())}
 
 
+def _pool(
+    store: Store, settings: Settings, stat_map: Mapping[str, IngredientStat], rows: Sequence[RecipeRow]
+) -> Pool:
+    """Kandydaci z wierszy przepisów (w ich kolejności); składniki czytane wsadowo dla całej puli."""
+    ids = [r.id for r in rows]
+    names = store.recipe_ingredient_names_many(ids)
+    home_of = _home_ratio_fn(store, settings, stat_map, ids)
+    return Pool(
+        [_candidate(r, _main_ingredient(names[r.id]), home_of(r.id)) for r in rows],
+        frozenset(r.id for r in rows if r.kcal_source == "estimate"),
+    )
+
+
+def _recipe_rows(
+    store: Store, stat_map: Mapping[str, IngredientStat], recipe_ids: Iterable[int]
+) -> list[RecipeRow]:
+    rows = (store.recipe(rid, stat_map, DEFAULT_BASICS) for rid in recipe_ids)
+    return [row for row in rows if row is not None]
+
+
+def _pool_for(store: Store, settings: Settings, recipe_ids: Iterable[int]) -> Pool:
+    """Pula tylko z podanych przepisów (także odrzuconych), bez ładowania całego katalogu."""
+    stat_map = _stat_map(store, settings)
+    return _pool(store, settings, stat_map, _recipe_rows(store, stat_map, set(recipe_ids)))
+
+
 def candidates_for(
     store: Store, settings: Settings, recipe_ids: Iterable[int]
 ) -> dict[int, planner.Candidate]:
     """Kandydaci tylko dla podanych przepisów (bilans/odhaczanie), bez ładowania całego katalogu."""
-    stat_map = _stat_map(store, settings)
-    home_of = _home_ratio_fn(store, settings, stat_map)
-    rows = {rid: store.recipe(rid, stat_map, DEFAULT_BASICS) for rid in set(recipe_ids)}
-    return {rid: _candidate(store, row, home_of) for rid, row in rows.items() if row is not None}
+    return {c.id: c for c in _pool_for(store, settings, recipe_ids).items}
 
 
 def build_pool(store: Store, settings: Settings, extra_ids: Iterable[int] = ()) -> Pool:
     """Pula do planera. ``extra_ids`` (przepisy już w planie) dołączane zawsze, nawet gdy odrzucone,
     żeby wymiana i bilans nie padały na przepisie, który później odrzucono w katalogu."""
     stat_map = _stat_map(store, settings)
-    home_of = _home_ratio_fn(store, settings, stat_map)
-    items: list[planner.Candidate] = []
-    estimated: set[int] = set()
-    for r in store.recipes(stat_map, DEFAULT_BASICS):
-        if r.meal_category not in CATEGORY_SLOTS or not _kcal_ok(r):
-            continue
-        items.append(_candidate(store, r, home_of))
-        if r.kcal_source == "estimate":
-            estimated.add(r.id)
-    known = {c.id for c in items}
-    for recipe_id in sorted(set(extra_ids) - known):
-        row = store.recipe(recipe_id, stat_map, DEFAULT_BASICS)
-        if row is None:
-            continue
-        items.append(_candidate(store, row, home_of))
-        if row.kcal_source == "estimate":
-            estimated.add(row.id)
-    return Pool(items, frozenset(estimated))
+    rows = [
+        r
+        for r in store.recipes(stat_map, DEFAULT_BASICS)
+        if r.meal_category in CATEGORY_SLOTS and _kcal_ok(r)
+    ]
+    known = {r.id for r in rows}
+    rows += _recipe_rows(store, stat_map, sorted(set(extra_ids) - known))
+    return _pool(store, settings, stat_map, rows)
 
 
 def history(store: Store, week_start: date) -> dict[int, date]:
@@ -501,7 +519,7 @@ def view(store: Store, settings: Settings, week_start: date) -> PlanView:
         return PlanView(week_start, prev_week, next_week, None, labels, has_target, days)
 
     current = _to_result(store, plan.id)
-    pool = build_pool(store, settings, extra_ids={s.recipe_id for s in current.sessions})
+    pool = _pool_for(store, settings, {s.recipe_id for s in current.sessions})
     by_id = {c.id: c for c in pool.items}
     config = plan_config(settings)
     balances = planner.evaluate(current, pool.items, targets, config)

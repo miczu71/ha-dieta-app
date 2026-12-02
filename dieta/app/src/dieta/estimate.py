@@ -61,9 +61,11 @@ class NutritionSeed:
     def __init__(self, entries: Sequence[_Entry], qualifiers: Sequence[str] = ()) -> None:
         self._entries = tuple(entries)
         self._qualifiers = tuple(normalize_name(q) for q in qualifiers)
+        # seed się nie zmienia, więc wynik ``find`` pamiętamy na instancję (po znormalizowanej nazwie)
+        self._found: dict[str, tuple[str, Per100] | None] = {}
 
     def _qualifiers_in(self, text: str) -> set[str]:
-        return {q for q in self._qualifiers if re.search(rf"(?<!\w){re.escape(q)}", text)}
+        return {q for q in self._qualifiers if q in text and re.search(rf"(?<!\w){re.escape(q)}", text)}
 
     def exact_only(self) -> NutritionSeed:
         """Ta sama tabela bez dopasowania frazowego (własne posiłki nie podmieniają nazw)."""
@@ -80,6 +82,11 @@ class NutritionSeed:
         norm = normalize_name(name)
         if not norm:
             return None
+        if norm not in self._found:
+            self._found[norm] = self._search(norm)
+        return self._found[norm]
+
+    def _search(self, norm: str) -> tuple[str, Per100] | None:
         exact = self._exact(norm)
         if exact is not None:
             return exact
@@ -88,7 +95,8 @@ class NutritionSeed:
         wanted = self._qualifiers_in(norm)
         for entry in self._entries:
             for key in entry.keys:
-                if len(key) > best_len and _phrase_re(key).search(norm):
+                # ``key in norm`` to warunek konieczny trafienia, dużo tańszy niż regex
+                if len(key) > best_len and key in norm and _phrase_re(key).search(norm):
                     # słowo kwalifikujące (suszone, w proszku…) z wejścia musi być też w aliasie,
                     # inaczej skrócony alias trafiłby w inny produkt (pomidory suszone → świeże)
                     if wanted and not wanted <= self._qualifiers_in(key):

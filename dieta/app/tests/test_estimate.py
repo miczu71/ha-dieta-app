@@ -5,9 +5,11 @@ from pathlib import Path
 
 import pytest
 
+from dieta import estimate
 from dieta.estimate import (
     Line,
     Measures,
+    NutritionSeed,
     Per100,
     estimate_recipe,
     is_free,
@@ -320,3 +322,43 @@ def test_piece_recipe_on_real_seed(measures: Measures) -> None:
     # 2 szt * 55 g = 110 g; 110 * 143 kcal/100 g = 157.3 -> 157
     assert est.kcal == 157
     assert est.coverage == pytest.approx(1.0)
+
+
+def _count_phrase_lookups(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    looked: list[str] = []
+    real = estimate._phrase_re
+    monkeypatch.setattr(estimate, "_phrase_re", lambda key: looked.append(key) or real(key))
+    return looked
+
+
+@pytest.mark.parametrize("name", ["ryż na obiad", "zzzqqq ryż", "coś zupełnie nieznanego"])
+def test_find_searches_once_per_name(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    seed = load_nutrition_seed()
+    searched: list[str] = []
+    real = seed._search
+    monkeypatch.setattr(seed, "_search", lambda norm: searched.append(norm) or real(norm))
+    first = seed.find(name)
+    assert seed.find(name) == first
+    assert seed.find(f"  {name.upper()} ") == first
+    assert len(searched) == 1
+    assert load_nutrition_seed().find(name) == first
+
+
+def test_find_memo_is_per_seed_instance(tmp_path: Path) -> None:
+    def seed_with(kcal: int) -> NutritionSeed:
+        path = tmp_path / f"{kcal}.json"
+        item = {"name": "ryż", "kcal": kcal, "protein": 7, "carbs": 78, "fat": 1}
+        path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
+        return load_nutrition_seed(path)
+
+    one, two = seed_with(100), seed_with(200)
+    for seed, kcal in ((one, 100.0), (two, 200.0), (one, 100.0)):
+        found = seed.find("ryż na obiad")
+        assert found is not None and found[1].kcal == kcal
+
+
+def test_find_runs_regex_only_for_substring_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    seed = load_nutrition_seed()
+    looked = _count_phrase_lookups(monkeypatch)
+    seed.find("ryż na obiad")
+    assert looked and all(key in "ryż na obiad" for key in looked)
