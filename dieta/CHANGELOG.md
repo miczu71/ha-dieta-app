@@ -1,5 +1,15 @@
 # Dziennik zmian
 
+## 0.10.0 — kolejność dnia, szukanie w Cookidoo, szybszy Plan
+
+- Zakładka Plan otwiera się wielokrotnie szybciej (wsadowe odczyty z bazy i pamięć danych o składnikach).
+- Posiłki w każdym widoku idą w kolejności dnia: śniadanie, II śniadanie, obiad, podwieczorek, kolacja.
+- „Cofnij” przy zatwierdzonym planie cofa zatwierdzenie (plan wraca do szkicu, wpisy Diety znikają z Cookidoo). Cofnij działa o jeden krok: po wymianie w zatwierdzonym planie najpierw cofa wymianę.
+- Przepisy BLW i dla niemowląt (tytuł lub tag) oraz „dla dzieci” w tytule planer pomija, chyba że mają serce; w Katalogu mają oznaczenie „dla dzieci”.
+- Katalog: „Szukaj w Cookidoo” — wyszukiwanie frazą i dodawanie przepisu z sercem, poza dziennym limitem importu.
+- Nocny import z Cookidoo przeznacza około połowy limitu na przepisy z często kupowanymi składnikami (ocena co najmniej 4).
+- Poprawki: „← Katalog” wraca z filtrami i stroną, nazwy szablonów i wpisów po edycji, czyszczenie wagi sztuki, lista pominiętych pozycji w „Opisz posiłek”, brak błędu 500 po usuniętej przekąsce, „Własne posiłki” w jednej kolumnie.
+
 ## 0.9.0 — Garmin Connect w bilansie kcal
 
 - Sekcja „Konto Garmin” w profilu osoby: wklejasz klucz Personal API Token z Garmin Connect, dane pobierają się co godzinę (30 dni wstecz).
