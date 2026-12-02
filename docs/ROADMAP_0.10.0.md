@@ -96,3 +96,12 @@ Sonda E14a tylko odczyt.
   NO-GO (dokładne formy: „kurczak”, „brokuły”, para składników → 0; „brokuł” → 3). `query` GO (także nazwy
   wielowyrazowe), `ratings="4,5"` działa (`ratings="1"` → 0), `total_time` i `page` działają; `total` w odpowiedzi
   równa się rozmiarowi strony (nie liczba wszystkich). E14c: `query=<składnik>`, `ratings="4,5"`.
+- 2026-12-02: **E15 ZROBIONE** (`5cc81d8`): wsadowe odczyty składników/linii, `view` buduje pulę tylko z planu, pamięć
+  `NutritionSeed.find`, pamięć `mappings`/`purchases`/`catalog_items` unieważniana zapisami w tych tabelach
+  (`set_authorizer`). verifier APPROVE; 1328 testów, ruff i mypy czyste. Niewypchnięte. Pomiar na kopii bazy
+  produkcyjnej (w kontenerze, wynik view+koszt o identycznym skrócie co 0.9.0), view + plan_cost:
+  zimny proces 27,4 → 2,2 s; ciepły 14,1 → 0,28 s; po zapisie 18,7 → 0,61 s; `build_pool` 13,1 → 2,2 s;
+  generowanie tygodnia 2,45 s. Pamięć puli (pkt 3 planu) niepotrzebna — nie dodana. GET `/plan` na żywo 0.9.0:
+  mediana 15,2 s (`~/dev/dieta-spike/scripts/time_tabs.py`, uruchamiany w kontenerze przez stdin).
+  Z verifiera, nieblokujące: pamięć odczytów nie widzi zapisów spoza procesu serwera (jak `data_version`).
+- Następne: E12a → E12b → E12c → E10-fix → E14b → E14c → wydanie 0.10.0.
