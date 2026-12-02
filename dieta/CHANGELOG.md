@@ -1,5 +1,14 @@
 # Dziennik zmian
 
+## 0.9.0 — Garmin Connect w bilansie kcal
+
+- Sekcja „Konto Garmin” w profilu osoby: wklejasz klucz Personal API Token z Garmin Connect, dane pobierają się co godzinę (30 dni wstecz).
+- TDEE jako średnia spalonych kcal z ostatnich 14 dni zamiast BMR × aktywność, gdy jest co najmniej 10 pełnych dni; przełącznik „Używaj TDEE z Garmina” wraca do aktywności z profilu.
+- „Dziś” pokazuje spalone kcal (dla trwającego dnia „do HH:MM”), różnicę zjedzone − spalone, kroki i minuty aktywności; „Bilans” ma kolumnę spalone. Brak danych to „—”, a różnica pojawia się tylko przy zapisanych posiłkach.
+- Po wygaśnięciu klucza: status „Klucz do odnowienia” i jedno powiadomienie.
+- Klucz i token zostają w bazie w `/data` (trafiają do kopii zapasowych HA).
+- Migracja bazy v15 (kopia `dieta.db.pre-v15` przed migracją).
+
 ## 0.8.0 — przepisy z Cookidoo
 
 - Nowe źródło katalogu `cookidoo`: przepisy z Twoich kolekcji, kolekcji Cookidoo i wyszukiwania, z kcal i makro ze źródła. Wymaga subskrypcji i korzysta z nieoficjalnego API.

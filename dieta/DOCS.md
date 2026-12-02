@@ -40,6 +40,9 @@ Co wychodzi na zewnątrz: nazwy nowych składników trafiają do Open Food Facts
 
 Baza w wersji 7 nie jest czytelna dla 0.2.0 ani starszych — nie wracaj do starszej wersji bez kopii `/data`.
 
+### Garmin
+W profilu osoby, w sekcji „Konto Garmin”, wklej klucz z connect.garmin.com → Ustawienia → Personal API Token (ważny od 30 dni do roku). Add-on co godzinę pobiera dzienne kalorie (spoczynkowe, aktywne, razem), kroki i minuty aktywności. Gdy z ostatnich 14 dni co najmniej 10 jest pełnych, TDEE to ich średnia (można to wyłączyć). Dzień jest pełny, gdy dane z zegarka sięgają północy. Klucz i token zostają w bazie w `/data` (także w kopiach zapasowych HA). „Rozłącz” usuwa klucz, zapisane dni zostają. Każda osoba podaje własny klucz.
+
 ## Lista i koszt
 „Lista” buduje zakupy z zatwierdzonego planu: składniki sesji scalone, bez tych, które pewnie macie w domu (przycisk „Dodaj jednak”). Koszt planu to szacunek z cen płaconych na paragonach (mediana, zł/100 g) z podanym pokryciem — udziałem masy składników z ceną. Wymaga Zakupów 1.12.0 i zsynchronizowanych zakupów. Przy każdej pozycji plakietka źródła ceny (paragon, stary paragon, Biedronka, promocja „do <data>”, szacunek), „≈” przed kosztem szacunku, „—” bez ceny; pasek kosztu pokazuje podział pokrycia wg źródeł.
 
