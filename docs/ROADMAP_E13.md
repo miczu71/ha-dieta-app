@@ -91,3 +91,7 @@ Odłączenie konta w UI wyłącza wpływ na TDEE bez wydania.
 - Do E13c: w `activity_day` dodać `data_until` (TEXT) i `wellness` (INTEGER).
 - Dane z sondy to prawdziwe dane zdrowotne: fixture testowy w repo tylko z wartościami syntetycznymi.
 - Następny: E13b (najpierw `docs/PLAN_E13b.md` z sekcją Wykonawca; E13b–E13e można pogrupować wg skilla `roadmap`).
+- 2026-12-02: **E13b ZROBIONE** (`44574df`, plan `docs/PLAN_E13b.md`): `dieta/garmin.py` + 67 testów; verifier APPROVE;
+  1180 testów, ruff i mypy czyste (pytest z `--basetemp` w `/dev/shm`, na dysku kontenera bieg przekracza 580 s).
+  Niewypchnięte. Drobne do wydania: brak asercji o braku tokenu/URL w błędach `daily_summaries`.
+- Następny: **E13c** (migracja v15; w `activity_day` także `data_until`, `wellness`).
