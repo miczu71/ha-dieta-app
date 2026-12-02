@@ -65,6 +65,7 @@ class Settings:
     cookidoo_email: str = ""
     cookidoo_password: str = field(default="", repr=False)
     cookidoo_daily_limit: int = 40
+    cookidoo_min_per_week: int = 3
 
     @property
     def db_path(self) -> Path:
@@ -163,4 +164,5 @@ def load_settings() -> Settings:
         cookidoo_email=str(options.get("cookidoo_email") or "").strip(),
         cookidoo_password=str(options.get("cookidoo_password") or ""),
         cookidoo_daily_limit=_bounded(options, "cookidoo_daily_limit", 40, 1, 200),
+        cookidoo_min_per_week=_bounded(options, "cookidoo_min_per_week", 3, 0, 35),
     )

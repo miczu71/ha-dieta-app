@@ -149,3 +149,10 @@ def test_zepp_enabled_defaults_true_and_reads_false(tmp_path: Path, monkeypatch:
 def test_zepp_sync_defaults_true_and_reads_false(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert _load(tmp_path, monkeypatch, {}).zepp_sync is True
     assert _load(tmp_path, monkeypatch, {"zepp_sync": False}).zepp_sync is False
+
+
+def test_cookidoo_min_per_week_default_and_bounds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _load(tmp_path, monkeypatch, {}).cookidoo_min_per_week == 3
+    assert _load(tmp_path, monkeypatch, {"cookidoo_min_per_week": 0}).cookidoo_min_per_week == 0
+    assert _load(tmp_path, monkeypatch, {"cookidoo_min_per_week": 35}).cookidoo_min_per_week == 35
+    assert _load(tmp_path, monkeypatch, {"cookidoo_min_per_week": 36}).cookidoo_min_per_week == 3

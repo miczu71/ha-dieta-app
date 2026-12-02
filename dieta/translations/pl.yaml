@@ -98,3 +98,6 @@ configuration:
   cookidoo_daily_limit:
     name: Dzienny limit przepisów z Cookidoo
     description: Ile nowych przepisów pobrać dziennie z Cookidoo (API nieoficjalne, trzymaj niski limit).
+  cookidoo_min_per_week:
+    name: Minimum posiłków z Cookidoo w tygodniu
+    description: Ile posiłków (dzień × posiłek) planer ma wziąć z Cookidoo, o ile pasują kcal i znajomość. 0 = wyłączone; liczone są posiłki, nie przepisy.

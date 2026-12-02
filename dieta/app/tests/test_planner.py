@@ -376,3 +376,151 @@ def test_swaps_keep_own_slot_portion_empty() -> None:
             swapped += new.meals != plan.meals
             assert all(x.p1_portions is None for x in _breakfasts(new))
     assert swapped
+
+
+# --- minimum posiłków z Cookidoo (E11/C2) ---
+
+
+def _ck_pool(ids: set[int]) -> list[Candidate]:
+    return [replace(c, cookidoo=c.id in ids) for c in POOL]
+
+
+def _ck_count(plan: PlanResult, pool: list[Candidate]) -> int:
+    by_id = {c.id: c for c in pool}
+    return sum(1 for m in plan.meals if by_id[m.recipe_id].cookidoo)
+
+
+EVEN_IDS = {c.id for c in POOL if c.id % 2 == 0}
+
+
+def _fresh_ck_pool() -> list[Candidate]:
+    """Znajome przepisy z Cookidoo, których nie ma w planie bazowym (bez flag)."""
+    plain = generate(POOL, TARGETS, replace(CFG, discovery=0), {}, 1, WEEK)
+    used = {s.recipe_id for s in plain.sessions}
+    return _ck_pool({c.id for c in POOL if c.familiarity >= CFG.familiar_threshold and c.id not in used})
+
+
+def test_cookidoo_min_reaches_minimum() -> None:
+    pool = _fresh_ck_pool()
+    base = generate(pool, TARGETS, replace(CFG, discovery=0), {}, 1, WEEK)
+    plan = generate(pool, TARGETS, replace(CFG, cookidoo_min=6, discovery=0), {}, 1, WEEK)
+    assert _ck_count(base, pool) == 0  # minimum realnie coś zmienia
+    assert _ck_count(plan, pool) >= 6
+    assert not any(w.startswith("Cookidoo:") for w in plan.warnings)
+
+
+def test_cookidoo_min_zero_matches_plan_without_flags() -> None:
+    flagged = _ck_pool(EVEN_IDS)
+    plain = _ck_pool(set())
+    for seed in (1, 2, 3):
+        a = generate(flagged, TARGETS, CFG, {}, seed, WEEK)
+        b = generate(plain, TARGETS, CFG, {}, seed, WEEK)
+        assert (a.sessions, a.meals, a.warnings) == (b.sessions, b.meals, b.warnings)
+
+
+def test_cookidoo_min_warns_when_no_cookidoo_candidates() -> None:
+    plain = _ck_pool(set())
+    plan = generate(plain, TARGETS, replace(CFG, cookidoo_min=3), {}, 1, WEEK)
+    base = generate(plain, TARGETS, CFG, {}, 1, WEEK)
+    assert (plan.sessions, plan.meals) == (base.sessions, base.meals)
+    assert (
+        "Cookidoo: w planie 0 z 3 posiłków — brak więcej przepisów pasujących kcal i znajomością."
+        in plan.warnings
+    )
+
+
+def test_cookidoo_min_skips_unknown_dismissed_and_off_kcal() -> None:
+    cfg = replace(CFG, cookidoo_min=6, discovery=0)
+    plain = generate(POOL, TARGETS, replace(CFG, discovery=0), {}, 1, WEEK)
+    used = {s.recipe_id for s in plain.sessions}
+    unknown = {c.id for c in POOL if c.familiarity < CFG.familiar_threshold}
+    dismissed = {c.id for c in POOL if c.dismissed}
+    off_kcal = {c.id for c in POOL if c.id % 4 == 0}
+    good = {c.id for c in POOL if c.familiarity >= CFG.familiar_threshold} - dismissed - off_kcal - used
+    pool: list[Candidate] = []
+    for c in POOL:
+        if c.id in unknown or c.id in dismissed:
+            pool.append(replace(c, cookidoo=True))
+        elif c.id in off_kcal:
+            pool.append(replace(c, cookidoo=True, kcal=c.kcal * 3))
+        else:
+            pool.append(replace(c, cookidoo=c.id in good))
+    base = generate(pool, TARGETS, replace(CFG, discovery=0), {}, 1, WEEK)
+    plan = generate(pool, TARGETS, cfg, {}, 1, WEEK)
+    new_ids = {m.recipe_id for m in plan.meals} - {m.recipe_id for m in base.meals}
+    assert new_ids
+    assert not new_ids & (unknown | dismissed | off_kcal)
+
+
+def test_cookidoo_min_respects_storage_days() -> None:
+    pool = _fresh_ck_pool()
+    base = generate(pool, TARGETS, replace(CFG, discovery=0), {}, 1, WEEK)
+    plan = generate(pool, TARGETS, replace(CFG, cookidoo_min=6, discovery=0), {}, 1, WEEK)
+    base_ids = {s.recipe_id for s in base.sessions}
+    new = [s for s in plan.sessions if s.recipe_id not in base_ids]
+    assert new
+    for s in new:
+        assert (BY_ID[s.recipe_id].storage_days or 1) >= s.days
+
+
+def test_cookidoo_min_keeps_discovery_sessions() -> None:
+    pool = _ck_pool(EVEN_IDS)
+    base = generate(pool, TARGETS, CFG, {}, 1, WEEK)
+    discovered = [s for s in base.sessions if BY_ID[s.recipe_id].familiarity < CFG.familiar_threshold]
+    assert discovered
+    plan = generate(pool, TARGETS, replace(CFG, cookidoo_min=6), {}, 1, WEEK)
+    for s in discovered:
+        assert s in plan.sessions
+
+
+def test_swap_session_keeps_cookidoo_minimum_when_replacement_exists() -> None:
+    pool = _fresh_ck_pool()
+    cfg = replace(CFG, cookidoo_min=3)
+    plan = generate(pool, TARGETS, cfg, {}, 1, WEEK)
+    assert _ck_count(plan, pool) >= 3
+    by_id = {c.id: c for c in pool}
+    swapped = 0
+    for sess in plan.sessions:
+        if not by_id[sess.recipe_id].cookidoo:
+            continue
+        res = swap_session(plan, pool, TARGETS, cfg, {}, 1, WEEK, sess.slot, sess.start_day, "random")
+        if any("Po wymianie" in w for w in res.warnings):
+            continue
+        swapped += res.sessions != plan.sessions
+        assert _ck_count(res, pool) >= 3
+    assert swapped
+
+
+def _ck_manual(cand: Candidate) -> tuple[list[Candidate], PlanResult]:
+    ck = replace(cand, cookidoo=True)
+    pool = [ck if c.id == cand.id else c for c in POOL]
+    return pool, _manual_plan(ck, 1, 2)
+
+
+def test_swap_session_warns_without_cookidoo_replacement() -> None:
+    cand = next(c for c in POOL if "lunch" in c.slot_affinity and (c.storage_days or 0) >= 4)
+    pool, plan = _ck_manual(cand)
+    res = swap_session(plan, pool, TARGETS, replace(CFG, cookidoo_min=2), {}, 1, WEEK, "lunch", 1, "random")
+    assert "Po wymianie mniej niż 2 posiłków z Cookidoo (brak zamiennika z Cookidoo)." in res.warnings
+
+
+def test_swap_day_warns_without_cookidoo_replacement() -> None:
+    cand = next(c for c in POOL if "lunch" in c.slot_affinity and c.storage_days == 2)
+    pool, plan = _ck_manual(cand)
+    res = swap_day(plan, pool, TARGETS, replace(CFG, cookidoo_min=2), {}, 1, WEEK, "lunch", 2, "random")
+    assert "Po wymianie mniej niż 2 posiłków z Cookidoo (brak zamiennika z Cookidoo)." in res.warnings
+
+
+def test_swap_day_moved_portion_does_not_force_cookidoo() -> None:
+    cand = next(c for c in POOL if "lunch" in c.slot_affinity and (c.storage_days or 0) >= 4)
+    pool, plan = _ck_manual(cand)
+    by_id = {c.id: c for c in pool}
+    picked: set[int] = set()
+    for seed in range(1, 6):
+        res = swap_day(
+            plan, pool, TARGETS, replace(CFG, cookidoo_min=2), {}, seed, WEEK, "lunch", 2, "random"
+        )
+        assert not any("Po wymianie" in w for w in res.warnings)
+        assert [m.day for m in res.meals if m.recipe_id == cand.id] == [1, 3]
+        picked.add(next(m.recipe_id for m in res.meals if m.day == 2))
+    assert any(not by_id[r].cookidoo for r in picked)

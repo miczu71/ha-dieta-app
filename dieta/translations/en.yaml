@@ -98,3 +98,6 @@ configuration:
   cookidoo_daily_limit:
     name: Daily limit of Cookidoo recipes
     description: How many new recipes to fetch per day from Cookidoo (unofficial API, keep the limit low).
+  cookidoo_min_per_week:
+    name: Minimum Cookidoo meals per week
+    description: How many meals (day × meal) the planner should take from Cookidoo, as long as kcal and familiarity fit. 0 = off; meals are counted, not recipes.

@@ -57,6 +57,7 @@ options:
   cookidoo_email: ""
   cookidoo_password: ""
   cookidoo_daily_limit: 40
+  cookidoo_min_per_week: 3
 schema:
   log_level: "list(debug|info|warning|error)"
   person_1_name: "str?"
@@ -93,3 +94,4 @@ schema:
   cookidoo_email: "str?"
   cookidoo_password: "password?"
   cookidoo_daily_limit: "int(1,200)"
+  cookidoo_min_per_week: "int(0,35)"

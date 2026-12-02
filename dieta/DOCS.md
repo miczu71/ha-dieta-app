@@ -12,6 +12,7 @@ Wartości kcal są szacunkowe. Aplikacja nie jest poradą medyczną.
 - `sources` — włączone źródła przepisów: `respo`, `lidl`, `policzona`, `aniagotuje`, `cookidoo`.
 - `cookidoo_email`, `cookidoo_password` — konto Cookidoo; puste = źródło `cookidoo` pomijane.
 - `cookidoo_daily_limit` — dzienny limit nowych przepisów z Cookidoo (domyślnie 40, najwyżej 200).
+- `cookidoo_min_per_week` — minimalna liczba posiłków (dzień × posiłek) z Cookidoo w wygenerowanym tygodniu, o ile pasują kcal i znajomość (domyślnie 3, 0 = wyłączone, najwyżej 35).
 - `refresh_time` — godzina nocnego odświeżenia: sync zakupów, potem crawl katalogu.
 - `push_notify` — nazwa usługi `notify.<nazwa>` do porannego powiadomienia z planem dnia (domyślnie `family`; pusta = wyłączone). Add-on ma uprawnienie `homeassistant_api` tylko po to, by ją wywołać. Po zmianie opcji zrestartuj add-on.
 - `push_time` — godzina porannego powiadomienia (07:00); przy błędzie do 3 prób co 10 minut, bez nadrabiania po restarcie.
@@ -26,7 +27,7 @@ Pobieranie: ≤ 1 zapytanie/s, z poszanowaniem `robots.txt`; przepis raz pobrany
 Niepewne metadane przepisów i niezmapowane składniki trafiają do „Co kupujemy → Do zatwierdzenia”.
 
 ### Cookidoo
-Źródło `cookidoo` korzysta z nieoficjalnego API, które może przestać działać po zmianie po stronie serwisu; potrzebna jest aktywna subskrypcja Cookidoo. Włączasz je przez `sources` i login (`cookidoo_email`, `cookidoo_password`). Do katalogu trafiają przepisy z Twoich kolekcji, kolekcji Cookidoo i wyszukiwania po kategoriach, z kcal ze źródła, w tempie najwyżej 1 zapytania na sekundę i z niskim limitem dziennym. Hasło zostaje w opcjach add-onu, w `/data` zapisywany jest token logowania (trafia do kopii zapasowych HA). Po nieudanym logowaniu Katalog pokazuje komunikat, a kolejna próba następuje następnego dnia albo po restarcie add-onu.
+Źródło `cookidoo` korzysta z nieoficjalnego API, które może przestać działać po zmianie po stronie serwisu; potrzebna jest aktywna subskrypcja Cookidoo. Włączasz je przez `sources` i login (`cookidoo_email`, `cookidoo_password`). Do katalogu trafiają przepisy z Twoich kolekcji, kolekcji Cookidoo i wyszukiwania po kategoriach, z kcal ze źródła, w tempie najwyżej 1 zapytania na sekundę i z niskim limitem dziennym. Opcja `cookidoo_min_per_week` wymusza w planie minimalną liczbę posiłków z Cookidoo; wymiana posiłku z Cookidoo szuka zamiennika z Cookidoo, żeby nie schodzić poniżej tego minimum. Hasło zostaje w opcjach add-onu, w `/data` zapisywany jest token logowania (trafia do kopii zapasowych HA). Po nieudanym logowaniu Katalog pokazuje komunikat, a kolejna próba następuje następnego dnia albo po restarcie add-onu.
 
 ## Plan, Dziś i Bilans
 „Plan” układa tydzień (sesje gotowania na kilka dni) i po zatwierdzeniu go zamraża. „Dziś” pozwala odhaczyć posiłek osoby (zjedzone, pominięte, zamiennik z własną nazwą i kcal) w oknie dziś i 7 dni wstecz; brak odhaczenia = „bez odpowiedzi” i nie liczy się do bilansu. „Bilans” sumuje kcal i makro dnia i tygodnia na osobę oraz pokazuje zostałe porcje sesji wielodniowych.

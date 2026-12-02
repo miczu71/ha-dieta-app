@@ -167,6 +167,7 @@ def _candidate(store: Store, r: RecipeRow, home_of: Callable[[int], float]) -> p
         main_ingredient=_main_ingredient(store, r.id),
         dismissed=r.dismissed,
         home_ratio=home_of(r.id),
+        cookidoo=r.source == "cookidoo",
     )
 
 
@@ -262,6 +263,9 @@ def plan_config(settings: Settings) -> planner.PlanConfig:
         discovery=settings.discovery,
         familiar_threshold=settings.familiar_threshold / 100,
         cheaper=settings.cheaper_mode,
+        cookidoo_min=settings.cookidoo_min_per_week
+        if "cookidoo" in settings.sources and settings.cookidoo_configured
+        else 0,
     )
 
 

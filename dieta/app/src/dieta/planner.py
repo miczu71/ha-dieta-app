@@ -23,6 +23,8 @@ Decyzje interpretacyjne (tam, gdzie PLAN_E4 jest niejednoznaczny, wybrane prosts
   ``warnings`` z ``swap_*`` zawierają tylko nowe komunikaty tej operacji.
 * Slot „własny” (``PersonTarget.own_slots``): osoba nie dostaje w nim porcji, a jego udział nie wchodzi
   w jej cel dnia. Slot własny dla wszystkich osób z celem wypada jak slot z udziałem 0%.
+* Minimum Cookidoo (``PlanConfig.cookidoo_min``): po odkrywaniu bloki bez przepisu z Cookidoo są podmieniane
+  na kandydatów z Cookidoo, aż posiłki z Cookidoo osiągną minimum; wymiany go nie łamią, gdy jest zamiennik.
 """
 
 from __future__ import annotations
@@ -85,6 +87,7 @@ class Candidate:
     main_ingredient: str | None = None
     dismissed: bool = False
     home_ratio: float = 0.0  # 0..1, udział masy składników „w domu”
+    cookidoo: bool = False
 
 
 @dataclass(frozen=True)
@@ -111,6 +114,7 @@ class PlanConfig:
     discovery: int = 1
     familiar_threshold: float = 0.5
     cheaper: bool = False
+    cookidoo_min: int = 0
 
 
 @dataclass(frozen=True)
@@ -421,6 +425,65 @@ def _apply_discovery(
     return blocks
 
 
+def _apply_cookidoo_min(
+    ctx: _Ctx, blocks: list[_Block], used: set[int], rng: random.Random, warnings: list[str]
+) -> list[_Block]:
+    minimum = ctx.config.cookidoo_min
+    if minimum <= 0:
+        return blocks
+    thr = ctx.config.familiar_threshold
+    count = sum(b.length for b in blocks if b.cand.cookidoo)
+    while count < minimum:
+        best: tuple[float, int, Candidate] | None = None
+        for idx, b in enumerate(blocks):
+            if b.cand.cookidoo or (ctx.config.discovery > 0 and b.cand.familiarity < thr):
+                continue
+            fit_old = _fit(ctx, b.cand, b.slot)
+            if fit_old is None:
+                continue
+            days = list(range(b.start, b.start + b.length))
+            counts = _main_counts([x for i, x in enumerate(blocks) if i != idx])
+            old_score = _score(ctx, b.cand, b.slot, fit_old, b.start, counts, rng)
+            for c in ctx.pool:
+                if not c.cookidoo or c.dismissed or b.slot not in c.slot_affinity or c.id in used:
+                    continue
+                if c.familiarity < thr or _storage(c) < b.length or not _history_ok(ctx, c, days):
+                    continue
+                fit = _fit(ctx, c, b.slot)
+                if fit is None or fit.err > SLOT_TOLERANCE:
+                    continue
+                gain = _score(ctx, c, b.slot, fit, b.start, counts, rng) - old_score
+                if best is None or gain > best[0]:
+                    best = (gain, idx, c)
+        if best is None:
+            warnings.append(
+                f"Cookidoo: w planie {count} z {minimum} posiłków — "
+                "brak więcej przepisów pasujących kcal i znajomością."
+            )
+            break
+        _, idx, c = best
+        old = blocks[idx]
+        used.discard(old.cand.id)
+        used.add(c.id)
+        blocks[idx] = _Block(old.slot, old.start, old.length, c)
+        count += old.length
+    return blocks
+
+
+def _keep_cookidoo_min(
+    ctx: _Ctx, plan: PlanResult, old: Candidate, removed: int, cands: list[Candidate]
+) -> tuple[list[Candidate], list[str]]:
+    """Wymiana przepisu z Cookidoo nie może zejść poniżej minimum, gdy jest zamiennik z Cookidoo."""
+    minimum = ctx.config.cookidoo_min
+    count = sum(1 for m in plan.meals if ctx.by_id[m.recipe_id].cookidoo)
+    if not old.cookidoo or count - removed >= minimum:
+        return cands, []
+    narrowed = [c for c in cands if c.cookidoo]
+    if narrowed:
+        return narrowed, []
+    return cands, [f"Po wymianie mniej niż {minimum} posiłków z Cookidoo (brak zamiennika z Cookidoo)."]
+
+
 def _assemble(ctx: _Ctx, blocks: Sequence[_Block], warnings: Sequence[str]) -> PlanResult:
     sessions: list[Session] = []
     meals: list[Meal] = []
@@ -454,6 +517,7 @@ def generate(
     for slot in _enabled_slots(config, targets):
         blocks.extend(_plan_slot(ctx, slot, used, main_counts, rng, warnings))
     blocks = _apply_discovery(ctx, blocks, used, rng, warnings)
+    blocks = _apply_cookidoo_min(ctx, blocks, used, rng, warnings)
     return _assemble(ctx, blocks, warnings)
 
 
@@ -570,6 +634,7 @@ def swap_session(
     cands = _swap_candidates(ctx, old, slot, days, span, used, mode)
     if not cands:
         return PlanResult(plan.sessions, plan.meals, (_no_candidate(mode),))
+    cands, warnings = _keep_cookidoo_min(ctx, plan, old, len(days), cands)
     new = _pick(ctx, cands, slot, session.start_day, plan, random.Random(seed))
     fit = _fit(ctx, new, slot)
     assert fit is not None
@@ -578,7 +643,7 @@ def swap_session(
         Meal(m.day, slot, new.id, fit.p1, fit.p2) if m.recipe_id == old.id and m.slot == slot else m
         for m in plan.meals
     )
-    return PlanResult(sessions, meals, ())
+    return PlanResult(sessions, meals, tuple(warnings))
 
 
 def swap_day(
@@ -599,21 +664,21 @@ def swap_day(
         return PlanResult(plan.sessions, plan.meals, ("Brak posiłku do wymiany w tym dniu.",))
     old = ctx.by_id[meal.recipe_id]
     used = {s.recipe_id for s in plan.sessions}
+    old_session = next(s for s in plan.sessions if s.slot == slot and s.recipe_id == old.id)
+    old_days = [m.day for m in plan.meals if m.slot == slot and m.recipe_id == old.id]
+    target_day = max(old_days) + 1
+    free = target_day < WEEK_DAYS and not any(m.day == target_day and m.slot == slot for m in plan.meals)
+    fits_storage = target_day - old_session.start_day + 1 <= _storage(old)
+    moved = free and fits_storage
     cands = _swap_candidates(ctx, old, slot, [day], 1, used, mode)
     if not cands:
         return PlanResult(plan.sessions, plan.meals, (_no_candidate(mode),))
+    cands, warnings = _keep_cookidoo_min(ctx, plan, old, 0 if moved else 1, cands)
     new = _pick(ctx, cands, slot, day, plan, random.Random(seed))
     fit = _fit(ctx, new, slot)
     assert fit is not None
-    old_session = next(s for s in plan.sessions if s.slot == slot and s.recipe_id == old.id)
-    old_days = [m.day for m in plan.meals if m.slot == slot and m.recipe_id == old.id]
     meals = [m for m in plan.meals if m is not meal]
     meals.append(Meal(day, slot, new.id, fit.p1, fit.p2))
-    warnings: list[str] = []
-    target_day = max(old_days) + 1
-    free = target_day < WEEK_DAYS and not any(m.day == target_day and m.slot == slot for m in meals)
-    fits_storage = target_day - old_session.start_day + 1 <= _storage(old)
-    moved = free and fits_storage
     if moved:
         meals.append(Meal(target_day, slot, old.id, meal.p1_portions, meal.p2_portions))
     else:

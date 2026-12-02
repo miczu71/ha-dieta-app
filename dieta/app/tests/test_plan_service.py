@@ -378,3 +378,24 @@ def test_undo_after_regeneration_restores_frozen_set(tmp_path: Path) -> None:
     assert [d.people for d in after.days] == [d.people for d in before.days]
     _swap_breakfast(store, settings)
     assert all(p1 is not None for p1, _ in _breakfast_portions(store))
+
+
+# --- minimum posiłków z Cookidoo (E11/C2) ---
+
+
+def test_plan_config_cookidoo_min_needs_login_and_source(tmp_path: Path) -> None:
+    base = Settings(data_dir=tmp_path, log_level="info", dev=True, cookidoo_min_per_week=4)
+    logged = dataclasses.replace(base, cookidoo_email="user@example.org", cookidoo_password="pass-test")
+    assert svc.plan_config(logged).cookidoo_min == 4
+    assert svc.plan_config(base).cookidoo_min == 0  # bez loginu
+    no_source = dataclasses.replace(logged, sources=("respo", "lidl"))
+    assert svc.plan_config(no_source).cookidoo_min == 0  # bez źródła cookidoo
+
+
+def test_pool_marks_cookidoo_source(tmp_path: Path) -> None:
+    store, settings, _ = _setup(tmp_path, people=())
+    ck = dataclasses.replace(_recipe("ck1", "Przepis z Cookidoo"), source="cookidoo")
+    store.upsert_recipe(ck, RecipeMeta("lunch", 3, True, "rule"))
+    flags = {c.title: c.cookidoo for c in svc.build_pool(store, settings).items}
+    assert flags["Przepis z Cookidoo"] is True
+    assert flags["lunch 0"] is False

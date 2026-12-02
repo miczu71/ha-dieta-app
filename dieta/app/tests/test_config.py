@@ -77,3 +77,8 @@ def test_cookidoo_options(config: dict[str, object], tmp_path: Path, monkeypatch
     loaded = load_settings()
     assert loaded.cookidoo_configured is True
     assert "SENTINEL" not in repr(loaded)
+
+
+def test_cookidoo_min_per_week_option(config: dict[str, object]) -> None:
+    assert config["options"]["cookidoo_min_per_week"] == 3  # type: ignore[index]
+    assert config["schema"]["cookidoo_min_per_week"] == "int(0,35)"  # type: ignore[index]
