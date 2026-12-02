@@ -75,6 +75,13 @@ Kopia planu → `docs/ROADMAP_E11.md` w repo i commit docs. Potem C0: instrukcja
 Na każdym etapie: ruff, mypy i pytest w `dieta/app`, verifier ACCEPT. Na żywo po wydaniu: punkty z sekcji „Wydanie” oraz logi add-onu bez wyjątków przez SSH `docker logs`.
 
 ## Stan
+**0.8.0 WYDANE i zainstalowane 2026-12-02** (CI zielone; na żywo: migracja v14, kopia `pre-v14`, v0.8.0 w UI,
+Plan/Lista/Katalog 200, konsola bez błędów). **Czeka na usera** (bez tego reszta sekcji „Wydanie” niesprawdzona):
+dopisać `cookidoo` do `sources` i login w opcjach → „Odśwież teraz” w Katalogu (przepisy z kcal) → wygenerować plan
+(minimum Cookidoo, czy `storage_days` wystarcza) → „Zatwierdź” (kalendarz i lista na telefonie/TM) → „Cofnij”.
+Po tym: sprawdzić logi (format `calendar_week`, odpowiedź `add_additional_items`, nazwy pozycji bez zmian)
+i zamknąć roadmapę.
+
 **Przegląd przed wydaniem ZROBIONY 2026-12-02** (code-review, silent-failure-hunter, testy, security): poprawione
 m.in. błąd 503/429 traktowany jak złe hasło, duplikaty i sieroty po utraconej odpowiedzi, wpisy innego konta,
 dzień gotowania po wymianie pierwszego dnia, „Cofnij” w szkicu. 1113 testów, ruff/mypy czyste. Następne: wydanie 0.8.0.
