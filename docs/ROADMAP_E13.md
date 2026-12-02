@@ -99,4 +99,9 @@ Odłączenie konta w UI wyłącza wpływ na TDEE bez wydania.
   z `data_until`, `wellness`), `GarminAccount`/`ActivityDay` + metody `Store`; verifier APPROVE; 1189 testów, ruff
   i mypy czyste. Niewypchnięte. Dla E13d: settery konta dla nieistniejącego wiersza to ciche no-opy.
   Ustalenia: disconnect = `delete_garmin_account` (dni zostają); E13f bierze TDEE z Garmina tylko, gdy konto istnieje.
-- Następny: **E13d** (`docs/PLAN_E13d.md`: `garmin_service.py` + `garmin_sync.py`, start z `web/app.py`).
+- 2026-12-02: **E13d ZROBIONE** (`2911ce4`, plan `docs/PLAN_E13d.md`): `garmin_service.py`, `garmin_sync.py`, start pętli
+  w `web/app.py`; verifier APPROVE; 1211 testów, ruff i mypy czyste. Niewypchnięte. Zakres sync domyka lukę po przerwie
+  (od `last_sync − 1 d`, maks. 30 dni). Drobne do wydania: `test_secrets_never_leak` z prawdziwym JWT i asercją na
+  `last_error`; import fakerów między modułami testów.
+- Następny: **E13e** (`docs/PLAN_E13e.md`: `web/garmin.py` + `_garmin.html`; `GarminService.view/connect/sync/disconnect`,
+  kody `ok|bad_key|rate_limited|error|reconnect|not_connected|disconnected`; router potrzebuje `garmin_service` z `create_app`).
