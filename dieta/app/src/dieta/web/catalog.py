@@ -162,6 +162,15 @@ def make_catalog_router(
             missing_shown=MISSING_SHOWN,
         )
 
+    def _safe_qs(qs: str) -> str:
+        """Filtry i strona z formularza przez ``filters`` i ``_page_no`` (nigdy surowy tekst)."""
+        given = parse_qs(qs)
+        safe = filters(
+            *(given.get(k, [""])[0] for k in ("prog", "kat", "zrodlo", "polubione", "odrzucone", "kcal"))
+        )
+        page_qs = f"&strona={_page_no(given['strona'][0])}" if "strona" in given else ""
+        return query(safe) + page_qs
+
     def _flag(recipe_id: int, flag: str, qs: str, to_detail: bool) -> Response:
         flags = store.recipe_flags(recipe_id)
         if flags is None:
@@ -169,13 +178,9 @@ def make_catalog_router(
         current = flags[0] if flag == "liked" else flags[1]
         store.set_flag(recipe_id, "liked" if flag == "liked" else "dismissed", not current)
         if to_detail:
-            return RedirectResponse(f"../{recipe_id}", status_code=303)
-        given = parse_qs(qs)
-        safe = filters(
-            *(given.get(k, [""])[0] for k in ("prog", "kat", "zrodlo", "polubione", "odrzucone", "kcal"))
-        )
-        page_qs = f"&strona={_page_no(given['strona'][0])}" if "strona" in given else ""
-        return RedirectResponse(f"../../katalog?{query(safe)}{page_qs}", status_code=303)
+            target = f"../{recipe_id}?{_safe_qs(qs)}" if qs else f"../{recipe_id}"
+            return RedirectResponse(target, status_code=303)
+        return RedirectResponse(f"../../katalog?{_safe_qs(qs)}", status_code=303)
 
     @router.post("/katalog/{recipe_id}/serce")
     def like(recipe_id: int, qs: str = Form(""), detail: str = Form("")) -> Response:
@@ -186,8 +191,23 @@ def make_catalog_router(
         return _flag(recipe_id, "dismissed", qs, detail == "1")
 
     @router.get("/katalog/{recipe_id}")
-    def detail(request: Request, recipe_id: int) -> Response:
+    def detail(
+        request: Request,
+        recipe_id: int,
+        prog: str = "",
+        kat: str = "",
+        zrodlo: str = "",
+        polubione: str = "",
+        odrzucone: str = "",
+        kcal: str = "",
+        strona: str = "",
+    ) -> Response:
         by_name = stat_map()
+        # powrót do listy z tymi samymi filtrami i stroną; bez parametrów zwykły „Katalog”
+        back = ""
+        if any((prog, kat, zrodlo, polubione, odrzucone, kcal, strona)):
+            f = filters(prog, kat, zrodlo, polubione, odrzucone, kcal)
+            back = query(f) + (f"&strona={_page_no(strona)}" if strona else "")
         row = store.recipe(recipe_id, by_name, DEFAULT_BASICS)
         if row is None:
             raise HTTPException(404)
@@ -211,6 +231,7 @@ def make_catalog_router(
             root="../",
             r=row,
             items=items,
+            qs=back,
         )
 
     @router.post("/katalog/odswiez")

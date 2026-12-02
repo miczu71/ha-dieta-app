@@ -75,7 +75,7 @@
   </details>
   <details class="dz-details">
     <summary>Własne posiłki</summary>
-    <form method="post" action="profile/{{ c.person_id }}/wlasne" class="dz-form">
+    <form method="post" action="profile/{{ c.person_id }}/wlasne" class="dz-form dz-form--one">
       <p class="dz-note">Zaznacz posiłki, które jesz po swojemu: planer ich dla Ciebie nie zaplanuje. Zmiana działa od następnego wygenerowanego planu.</p>
       {% for key, name in own_slot_choices %}
       <label class="dz-check"><input type="checkbox" name="slot" value="{{ key }}"{{ ' checked' if key in c.own_slots }}>{{ name[0]|upper }}{{ name[1:] }}</label>

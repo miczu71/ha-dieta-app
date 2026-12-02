@@ -47,7 +47,7 @@
   {% set fam = r.familiarity %}
   <li class="dz-card dz-recipe{{ ' is-dismissed' if r.dismissed }}">
     <div class="dz-recipe-head">
-      <h3 class="dz-recipe-title"><a href="katalog/{{ r.id }}">{{ r.title }}</a></h3>
+      <h3 class="dz-recipe-title"><a href="katalog/{{ r.id }}?{{ qs }}&amp;strona={{ pg }}">{{ r.title }}</a></h3>
       {{ flag_forms(r, '', qs ~ '&strona=' ~ pg, false) }}
     </div>
     <p class="dz-item-meta">{{ source_labels.get(r.source, r.source) }}{% if r.meal_category %} · {{ meal_labels.get(r.meal_category, r.meal_category) }}{% endif %}{% if r.minutes %} · <span class="dz-num">{{ r.minutes }}</span> min{% endif %}</p>

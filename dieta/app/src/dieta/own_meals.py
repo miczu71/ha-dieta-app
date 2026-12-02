@@ -24,6 +24,7 @@ from dieta.nutrition_lookup import (
     fill_ingredient_nutrition,
     make_off_fetch,
 )
+from dieta.planner import SLOT_NAMES_PL
 from dieta.settings import Settings
 from dieta.store import (
     PERSON_IDS,
@@ -156,6 +157,7 @@ class Description:
 
     lines: list[LineInput]
     skipped: int = 0  # pozycje z odpowiedzi odrzucone przez walidację albo limit
+    skipped_names: tuple[str, ...] = ()  # tekstowe nazwy pominiętych pozycji (do komunikatu)
     error: str | None = None
 
 
@@ -183,6 +185,12 @@ def _described_line(item: object) -> LineInput | None:
     return LineInput(name, amount, "g") if amount > 0 else None
 
 
+def _skipped_name(item: object) -> str:
+    """Nazwa pozycji odrzuconej przez walidację (oczyszczona, przycięta); pusta, gdy brak tekstu."""
+    raw = item.get("skladnik") if isinstance(item, dict) else None
+    return _clean_text(raw)[:MAX_NAME_CHARS] if isinstance(raw, str) else ""
+
+
 def describe(text: str, ask: AskFn) -> Description:
     """Opis posiłku → wiersze w gramach. Jedno zapytanie, bez ponawiania i bez zapisu."""
     text = _clean_text(text)
@@ -193,10 +201,19 @@ def describe(text: str, ask: AskFn) -> Description:
     reply = ask([text])
     if reply is None:
         return Description([], error="AI jest teraz niedostępne. Spróbuj później albo wpisz składniki.")
-    lines = [line for line in map(_described_line, reply) if line is not None][:MAX_LINES]
+    lines: list[LineInput] = []
+    skipped_names: list[str] = []
+    for item in reply:
+        line = _described_line(item)
+        if line is not None and len(lines) < MAX_LINES:
+            lines.append(line)
+            continue
+        name = _skipped_name(item) if line is None else line.name
+        if name:
+            skipped_names.append(name)
     if not lines:
         return Description([], error="Nie udało się odczytać składników z opisu. Opisz posiłek inaczej.")
-    return Description(lines, skipped=len(reply) - len(lines))
+    return Description(lines, skipped=len(reply) - len(lines), skipped_names=tuple(skipped_names))
 
 
 def parse_number(raw: str) -> float | None:
@@ -466,8 +483,10 @@ def _nutrition_writes(store: Store, previews: Sequence[Preview]) -> list[Nutriti
                 protein = row.protein if v.protein == o.protein else v.protein
                 carbs = row.carbs if v.carbs == o.carbs else v.carbs
                 fat = row.fat if v.fat == o.fat else v.fat
-            if piece is None or (p.in_db and piece == o.piece_g):
-                piece = row.piece_g  # także waga z tabeli, pokazana tylko do podglądu, nie trafia do bazy
+            # wyczyszczona przez użytkownika waga zostaje pusta; waga z tabeli tylko do podglądu
+            # nie trafia do bazy
+            if (p.in_db and piece == o.piece_g) or (not p.in_db and piece is None):
+                piece = row.piece_g
         if p.changed:
             writes[p.name] = NutritionWrite(
                 p.name, v.kcal, protein, carbs, fat, piece, "manual", "high", "approved"
@@ -490,6 +509,16 @@ def _check_complete(previews: Sequence[Preview]) -> str | None:
     return error
 
 
+def _name_taken_elsewhere(store: Store, name: str, slot: str) -> str | None:
+    """Szablon o tej nazwie w innym posiłku blokuje zapis (w tym samym slocie nadpisuje się jak dotąd)."""
+    key = name.casefold()
+    for meal in store.own_meals():
+        if clean_name(meal.name).casefold() == key and meal.slot != slot:
+            where = "przekąska" if meal.slot == SNACK else SLOT_NAMES_PL.get(meal.slot, meal.slot)
+            return f"Szablon „{clean_name(meal.name)}” już jest w posiłku „{where}”. Wybierz inną nazwę."
+    return None
+
+
 def save_template(store: Store, name: str, slot: str, previews: Sequence[Preview]) -> str | None:
     """Zapisuje poprawione wartości składników i szablon; zwraca komunikat błędu albo None.
 
@@ -503,11 +532,38 @@ def save_template(store: Store, name: str, slot: str, previews: Sequence[Preview
         error = f"Nazwa szablonu jest za długa (maks. {MAX_NAME_CHARS} znaków)."
     if error is None:
         error = check_entry_kcal(sum_totals(previews))
+    if error is None:
+        error = _name_taken_elsewhere(store, name, slot)
     if error is not None:
         return error
     items = [TemplateItem(p.name, p.amount, p.unit) for p in previews]
     store.save_own_meal(name, slot, items, _nutrition_writes(store, previews))
     return None
+
+
+def _kept_title(store: Store, day: date, person_id: int, slot: str, snack_id: int | None) -> str | None:
+    """Tytuł edytowanego wpisu, gdy różni się od automatycznego (np. nazwa szablonu); inaczej None."""
+    if slot == SNACK:
+        if snack_id is None:
+            return None
+        snack = next((s for s in store.snacks(day, day) if s.id == snack_id), None)
+        items = store.snack_items(snack_id)
+        current = None if snack is None else snack.title
+    else:
+        meal = next(
+            (
+                e
+                for e in store.meal_log(day, day)
+                if e.person_id == person_id and e.slot == slot and e.status == "substitute"
+            ),
+            None,
+        )
+        items = store.meal_log_items(day, person_id, slot) if meal is not None else []
+        current = None if meal is None else meal.title
+    if current is None or not items:
+        return None
+    auto = ", ".join(i.name for i in items)[:MAX_NAME_CHARS]
+    return current if current != auto else None
 
 
 def save(
@@ -540,6 +596,8 @@ def save(
     if also_multiplier is not None:
         people += [(pid, also_multiplier, None) for pid in PERSON_IDS if pid != person_id]
 
+    if not title:
+        title = _kept_title(store, day, person_id, slot, snack_id)
     title = title or ", ".join(p.name for p in previews)[:MAX_NAME_CHARS]
     meals: list[tuple[MealLogEntry, list[EntryItem]]] = []
     snacks: list[tuple[SnackEntry, list[EntryItem]]] = []
@@ -577,5 +635,8 @@ def save(
                 totals.carbs,
             )
             meals.append((entry, items))
-    store.save_entries(meals, snacks, _nutrition_writes(store, previews))
+    try:
+        store.save_entries(meals, snacks, _nutrition_writes(store, previews))
+    except LookupError:  # przekąska zniknęła po sprawdzeniu, nic nie zapisano
+        return SaveResult(rz.NOTICE_BAD, person_id, "Nic nie zapisano. Ta przekąska już nie istnieje.")
     return SaveResult(rz.NOTICE_OK, person_id)

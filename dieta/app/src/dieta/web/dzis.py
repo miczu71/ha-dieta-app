@@ -322,8 +322,10 @@ def make_dzis_router(
             filled = [row for row in rows if _filled(row)]
             added = described.lines[: max(om.MAX_LINES - len(filled), 0)]
             skipped = described.skipped + len(described.lines) - len(added)
+            names = [*described.skipped_names, *(line.name for line in described.lines[len(added) :])]
             if skipped:
-                notice_skipped = f"Pominięto pozycji z opisu: {skipped}."
+                listed = f" ({', '.join(names)})" if names else ""
+                notice_skipped = f"Pominięto pozycji z opisu: {skipped}{listed}."
             if added:
                 rows = filled + [_row(line) for line in added]
                 description = ""

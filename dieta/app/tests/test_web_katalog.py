@@ -288,3 +288,24 @@ def test_kids_recipe_chip_in_catalog_and_detail(tmp_path: Path) -> None:
     assert catalog.count(chip) == 1
     assert client.get(f"/katalog/{kids}").text.count(chip) == 1
     assert chip not in client.get(f"/katalog/{ids['dobry']}").text
+
+
+def test_detail_keeps_list_filters_and_page(tmp_path: Path) -> None:
+    client, store, _ = _client(tmp_path)
+    ids = _demo(store)
+    assert f'href="katalog/{ids["dobry"]}?prog=0&amp;strona=1"' in client.get("/katalog?prog=0").text
+    back = client.get(f"/katalog/{ids['dobry']}?prog=0&strona=1").text
+    assert 'href="../katalog?prog=0&amp;strona=1"' in back
+    assert 'name="qs" value="prog=0&amp;strona=1"' in back
+    plain = client.get(f"/katalog/{ids['dobry']}").text
+    assert 'href="../katalog"' in plain and 'name="qs" value=""' in plain
+
+
+def test_flag_on_detail_redirects_with_sanitized_query(tmp_path: Path) -> None:
+    client, store, _ = _client(tmp_path)
+    ids = _demo(store)
+    data = {"detail": "1", "qs": "prog=0&evil=1&strona=3"}
+    r = client.post(f"/katalog/{ids['dobry']}/odrzuc", data=data)
+    assert r.headers["location"] == f"../{ids['dobry']}?prog=0&strona=3"
+    r = client.post(f"/katalog/{ids['dobry']}/serce", data={"detail": "1", "qs": "<x>"})
+    assert r.headers["location"] == f"../{ids['dobry']}?prog=50"

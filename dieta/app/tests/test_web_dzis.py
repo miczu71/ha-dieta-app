@@ -828,9 +828,9 @@ def test_save_template_runs_the_same_checks_as_save(tmp_path: Path) -> None:
 def test_same_name_overwrites_template(tmp_path: Path) -> None:
     client, store = _own_client(tmp_path)
     _save_template(client, "Śniadanie łąkowe", *EGGS)
-    _save_template(client, "ŚNIADANIE  ŁĄKOWE", ("masło", "25", "g"), slot="przekaska")
+    _save_template(client, "ŚNIADANIE  ŁĄKOWE", ("masło", "25", "g"))
     (template,) = store.own_meals()
-    assert (template.name, template.slot) == ("ŚNIADANIE ŁĄKOWE", "przekaska")
+    assert (template.name, template.slot) == ("ŚNIADANIE ŁĄKOWE", "breakfast")
     assert [(i.name, i.amount) for i in store.own_meal_items(template.id)] == [("masło", 25.0)]
 
 
@@ -1045,18 +1045,18 @@ def test_description_reports_skipped_items_and_row_limit(
     reply = [*MEAL, {"skladnik": "ser", "gramy": -1}, {"skladnik": "ser", "gramy": 10**400}]
     client, store, _ = _describing_client(tmp_path, monkeypatch, reply)
     page = _describe(client, _open(client, "breakfast"))
-    assert "Pominięto pozycji z opisu: 2." in page.text
+    assert "Pominięto pozycji z opisu: 2 (ser, ser)." in page.text
     assert _fields(page)["nazwa1"] == "masło"
 
     full = _rows(_open(client, "breakfast"), *[("masło", "1", "g")] * 19)
     page = _describe(client, full)
     form = _fields(page)
     assert form["nazwa19"] == "jajko" and "nazwa20" not in form
-    assert "Pominięto pozycji z opisu: 3." in page.text and form["opis"] == ""
+    assert "Pominięto pozycji z opisu: 3 (ser, ser, masło)." in page.text and form["opis"] == ""
 
     full = _rows(_open(client, "breakfast"), *[("masło", "1", "g")] * 20)
     page = _describe(client, full, "coś jeszcze")
-    assert "Pominięto pozycji z opisu: 4." in page.text
+    assert "Pominięto pozycji z opisu: 4 (ser, ser, jajko, masło)." in page.text
     assert _fields(page)["opis"] == "coś jeszcze"  # nic nie dopisano: opis zostaje
     assert _nothing_logged(store)
 
@@ -1144,3 +1144,71 @@ def test_bilans_day_without_eaten_has_no_difference(tmp_path: Path) -> None:
     rows = _bilans_rows(client.get(f"/bilans?tydzien={week.isoformat()}").text)
     assert rows[list(rows)[1]][1] == "2400"
     assert rows["Tydzień"][1] == "—"
+
+
+def test_save_after_snack_vanished_shows_message_not_500(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _ = _own_client(tmp_path)
+
+    def vanished(self: Store, *args: object, **kwargs: object) -> None:
+        raise LookupError("przekąska zniknęła")
+
+    monkeypatch.setattr(Store, "save_entries", vanished)
+    page = _check_and_save(client, _rows(_open(client, "breakfast"), *EGGS))
+    assert page.status_code == 200
+    assert "Nic nie zapisano. Ta przekąska już nie istnieje." in page.text
+
+
+def test_template_name_taken_in_other_meal_is_refused_and_nothing_changes(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    assert "Zapisano szablon" in _save_template(client, "Moja jajecznica", *EGGS).text
+    [template] = store.own_meals()
+    items_before = store.own_meal_items(template.id)
+    page = _save_template(client, "moja  JAJECZNICA", ("masło", "5", "g"), slot="przekaska")
+    assert page.status_code == 200
+    assert "Szablon „Moja jajecznica” już jest w posiłku „śniadanie”. Wybierz inną nazwę." in page.text
+    assert [(m.name, m.slot) for m in store.own_meals()] == [("Moja jajecznica", "breakfast")]
+    assert store.own_meal_items(template.id) == items_before
+
+
+def test_edit_entry_from_template_keeps_template_title(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    today = date.today()
+    _save_template(client, "Moja jajecznica", *EGGS)
+    [template] = store.own_meals()
+    _apply(client, template.id)
+    [entry] = [e for e in store.meal_log(today, today) if e.slot == "breakfast"]
+    assert entry.title == "Moja jajecznica"
+    swapped = (("masło", "10", "g"), ("jajko", "2", "szt"))
+    _check_and_save(client, _rows(_open(client, "breakfast"), *swapped))
+    [entry] = [e for e in store.meal_log(today, today) if e.slot == "breakfast"]
+    assert entry.title == "Moja jajecznica"
+    assert [i.name for i in store.meal_log_items(today, 1, "breakfast")] == ["masło", "jajka"]
+
+    _apply(client, template.id, slot="przekaska")
+    [snack] = store.snacks(today, today)
+    assert snack.title == "Moja jajecznica"
+    _check_and_save(client, _rows(_open(client, "przekaska"), *swapped) | {"id": str(snack.id)})
+    [snack] = store.snacks(today, today)
+    assert snack.title == "Moja jajecznica"
+    assert [i.name for i in store.snack_items(snack.id)] == ["masło", "jajka"]
+
+
+def test_regular_entry_gets_new_automatic_title_after_ingredient_change(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    today = date.today()
+    _check_and_save(client, _rows(_open(client, "breakfast"), *EGGS))
+    [entry] = [e for e in store.meal_log(today, today) if e.slot == "breakfast"]
+    assert entry.title == "jajka, masło"
+    _check_and_save(client, _rows(_open(client, "breakfast"), ("masło", "10", "g"), ("jajko", "3", "szt")))
+    [entry] = [e for e in store.meal_log(today, today) if e.slot == "breakfast"]
+    assert entry.title == "masło, jajka"
+
+    _check_and_save(client, _rows(_open(client, "przekaska"), *EGGS))
+    [snack] = store.snacks(today, today)
+    assert snack.title == "jajka, masło"
+    data = _rows(_open(client, "przekaska"), ("masło", "10", "g"), ("jajko", "3", "szt"))
+    _check_and_save(client, data | {"id": str(snack.id)})
+    [snack] = store.snacks(today, today)
+    assert snack.title == "masło, jajka"

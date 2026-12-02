@@ -14,6 +14,7 @@ from dieta.own_meals import (
     LineInput,
     Submitted,
     Values,
+    _nutrition_writes,
     check_line,
     check_previews,
     check_values,
@@ -327,3 +328,63 @@ def test_unsure_lookup_value_waits_for_approval(
     previews = resolve(store, seed, [LineInput("xyzzy", 100, "g", sub)], _forbidden)
     (write,) = own_meals._nutrition_writes(store, previews)
     assert write.status == status
+
+
+def test_cleared_piece_weight_of_known_ingredient_is_saved_as_empty(
+    store: Store, seed: NutritionSeed
+) -> None:
+    ing = store.upsert_ingredient("jajko", None)
+    store.save_ingredient_nutrition(
+        ing,
+        kcal=143.0,
+        protein=12.5,
+        carbs=0.7,
+        fat=10.0,
+        piece_g=60.0,
+        source="table",
+        confidence="high",
+        status="approved",
+    )
+    shown = Values(143.0, 12.5, 0.7, 10.0, 60.0)  # waga sztuki pokazana w formularzu
+    cleared = Values(143.0, 12.5, 0.7, 10.0, None)  # użytkownik wyczyścił pole
+    line = LineInput("jajko", 3, "g", Submitted("jajko", cleared, shown))
+    [p] = resolve(store, seed, [line], _forbidden)
+    assert p.changed
+    [write] = _nutrition_writes(store, [p])
+    assert write.piece_g is None
+
+
+def test_untouched_piece_weight_from_db_is_not_written_back(store: Store, seed: NutritionSeed) -> None:
+    ing = store.upsert_ingredient("jajko", None)
+    store.save_ingredient_nutrition(
+        ing,
+        kcal=143.0,
+        protein=12.5,
+        carbs=0.7,
+        fat=10.0,
+        piece_g=60.0,
+        source="table",
+        confidence="high",
+        status="approved",
+    )
+    [p] = resolve(store, seed, [LineInput("jajko", 3, "szt")], _forbidden)
+    assert _nutrition_writes(store, [p]) == []
+
+
+def test_describe_names_skipped_items_and_cut_lines() -> None:
+    reply: list[dict[str, object]] = [
+        {"skladnik": "  ser\x00  żółty ", "gramy": 0},
+        {"skladnik": "x" * 81, "gramy": 5},
+        {"skladnik": "masło", "gramy": 10},
+        {"skladnik": "a" * 200, "gramy": -1},
+        {"gramy": 3},
+    ]
+    result = describe("kanapka", _ask(reply))
+    assert result.lines == [LineInput("masło", 10.0, "g")]
+    assert (result.skipped, result.skipped_names) == (4, ("ser żółty", "x" * 80, "a" * 80))
+
+
+def test_describe_names_lines_cut_by_limit() -> None:
+    reply: list[dict[str, object]] = [{"skladnik": f"s{i}", "gramy": 1} for i in range(22)]
+    result = describe("dużo", _ask(reply))
+    assert (result.skipped, result.skipped_names) == (2, ("s20", "s21"))
