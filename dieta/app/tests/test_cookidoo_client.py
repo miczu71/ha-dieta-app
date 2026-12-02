@@ -25,6 +25,7 @@ from dieta.cookidoo import (
 )
 from dieta.fetcher import FetchError
 from dieta.sources.base import SourceAbort
+from dieta.sources.cookidoo import SearchHit
 from dieta.store import CookidooAccount, Store
 
 TODAY = date(2026, 12, 2)
@@ -60,6 +61,15 @@ class SearchResult:
 
 
 @dataclass
+class Hit:
+    id: str
+    name: str
+    thumbnail: str | None = None
+    image: str | None = None
+    url: str = ""
+
+
+@dataclass
 class Day:
     id: str
     recipes: list[Item]
@@ -86,6 +96,7 @@ class Fake:
         self.rotate_on_query = False
         self.pages = 1
         self.search_args: list[dict[str, Any]] = []
+        self.hits: list[Any] | None = None
         self.loops: set[int] = set()
         self.on_update: Any = None
         self.calendar_days: list[Day] = []
@@ -130,6 +141,8 @@ class Fake:
     async def search_recipes(self, **kwargs: Any) -> SearchResult:
         self.search_args.append(kwargs)
         self._query("search")
+        if self.hits is not None:
+            return SearchResult(self.hits)
         return SearchResult([Item("r1"), Item("r2")])
 
     async def count_custom_collections(self) -> tuple[int, int]:
@@ -396,6 +409,38 @@ def test_collections_and_search(store: Store) -> None:
     assert sum(c.startswith("custom:") for c in fake.calls) == 10
     assert sum(c.startswith("managed:") for c in fake.calls) == 10
     assert fake.search_args == [{"categories": "VrkNavCategory-RPF-019", "languages": "pl", "page": 2}]
+
+
+def test_search_by_phrase_returns_hits_with_own_url(store: Store) -> None:
+    fake = Fake()
+    fake.hits = [
+        Hit("r1", "Zupa A", "https://example.org/t.jpg", "https://example.org/i.jpg", "javascript:x"),
+        Hit("r2", "Zupa B", None, "https://example.org/i2.jpg"),
+        Hit("r3", "Zupa C", "http://example.org/t.jpg"),
+        Hit("01ABC", "Przepis własny"),
+        Hit("", "Bez id"),
+    ]
+    with _client(store, fake) as client:
+        found = client.search("zupa")
+        client.search("zupa", 2, ratings="4,5")
+    base = "https://cookidoo.pl/recipes/recipe/pl/"
+    assert found == [
+        SearchHit("r1", "Zupa A", "https://example.org/t.jpg", base + "r1"),
+        SearchHit("r2", "Zupa B", "https://example.org/i2.jpg", base + "r2"),
+        SearchHit("r3", "Zupa C", None, base + "r3"),
+    ]
+    assert fake.search_args == [
+        {"query": "zupa", "languages": "pl", "page": 0},
+        {"query": "zupa", "languages": "pl", "page": 2, "ratings": "4,5"},
+    ]
+
+
+def test_search_error_has_safe_message(store: Store) -> None:
+    fake = Fake()
+    fake.query_errors = [CookidooRequestException(SENTINEL)]
+    with _client(store, fake) as client, pytest.raises(CookidooError) as caught:
+        client.search("zupa")
+    assert SENTINEL not in str(caught.value)
 
 
 def test_failed_collection_page_is_reported_and_rest_kept(store: Store) -> None:

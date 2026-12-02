@@ -28,7 +28,15 @@ from cookidoo_api import (
     get_localization_options,
 )
 
-from dieta.sources.cookidoo import CookidooAbort, CookidooError, CookidooLoginBlocked, OnError
+from dieta.sources.cookidoo import (
+    URL_PREFIX,
+    CookidooAbort,
+    CookidooError,
+    CookidooLoginBlocked,
+    OnError,
+    SearchHit,
+    is_recipe_id,
+)
 from dieta.store import CookidooAccount, Store
 
 MIN_INTERVAL_S = 1.0
@@ -144,6 +152,23 @@ class CookidooClient:
         async def op(api: Any) -> list[str]:
             found = await api.search_recipes(categories=category_id, languages="pl", page=page)
             return [str(r.id) for r in found.recipes]
+
+        return self._call("wyszukiwanie", op)
+
+    def search(self, query: str, page: int = 0, *, ratings: str | None = None) -> list[SearchHit]:
+        extra = {} if ratings is None else {"ratings": ratings}
+
+        async def op(api: Any) -> list[SearchHit]:
+            found = await api.search_recipes(query=query, languages="pl", page=page, **extra)
+            hits: list[SearchHit] = []
+            for r in found.recipes:
+                recipe_id = str(r.id)
+                if not is_recipe_id(recipe_id):
+                    continue
+                image = str(r.thumbnail or r.image or "")
+                thumbnail = image if image.startswith("https://") else None
+                hits.append(SearchHit(recipe_id, str(r.name), thumbnail, URL_PREFIX + recipe_id))
+            return hits
 
         return self._call("wyszukiwanie", op)
 

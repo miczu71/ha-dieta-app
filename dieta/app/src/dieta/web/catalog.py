@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import date
 from urllib.parse import parse_qs, urlencode
 
@@ -12,10 +12,19 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
+from ..catalog import meta_from_rules
 from ..match import DEFAULT_BASICS
-from ..pipeline import SOURCE_LABELS, CrawlRunner
+from ..pipeline import SOURCE_LABELS, CookidooClientFactory, CrawlRunner
 from ..profile import IngredientStat
 from ..settings import Settings
+from ..sources.cookidoo import (
+    URL_PREFIX,
+    CookidooApi,
+    CookidooError,
+    CookidooSource,
+    SearchHit,
+    is_recipe_id,
+)
 from ..store import MEAL_CATEGORIES, RecipeRow, Store
 from ..sync import stats
 from .kupujemy import MEAL_LABELS, queue_size
@@ -25,6 +34,9 @@ log = logging.getLogger(__name__)
 MISSING_SHOWN = 4
 PAGE_SIZE = 50
 KCAL_MODES = ("zrodlo", "szacunek", "niepelny")
+QUERY_MAX = 100
+BUSY_MESSAGE = "Trwa import, spróbuj za chwilę."
+NO_INGREDIENTS_MESSAGE = "Nie dodano: ten przepis nie ma listy składników."
 
 
 def _kcal_match(r: RecipeRow, mode: str) -> bool:
@@ -47,11 +59,17 @@ def _page_no(raw: str) -> int:
 
 
 def make_catalog_router(
-    settings: Settings, store: Store, templates: Jinja2Templates, crawler: CrawlRunner
+    settings: Settings,
+    store: Store,
+    templates: Jinja2Templates,
+    crawler: CrawlRunner,
+    cookidoo_client: CookidooClientFactory,
+    import_lock: threading.Lock,
 ) -> APIRouter:
     router = APIRouter()
     running: str | None = None
     lock = threading.Lock()
+    cookidoo_enabled = settings.cookidoo_configured and "cookidoo" in settings.sources
 
     def stat_map() -> Mapping[str, IngredientStat]:
         return {s.ingredient: s for s in stats(store, settings, date.today())}
@@ -157,6 +175,8 @@ def make_catalog_router(
             first=start + 1 if total else 0,
             last=start + len(rows),
             sources=sources,
+            cookidoo_enabled=cookidoo_enabled,
+            query_max=QUERY_MAX,
             cookidoo_auth_error=cookidoo_auth_error,
             notice=notice,
             missing_shown=MISSING_SHOWN,
@@ -189,6 +209,85 @@ def make_catalog_router(
     @router.post("/katalog/{recipe_id}/odrzuc")
     def dismiss(recipe_id: int, qs: str = Form(""), detail: str = Form("")) -> Response:
         return _flag(recipe_id, "dismissed", qs, detail == "1")
+
+    def _require_cookidoo() -> None:
+        if not cookidoo_enabled:
+            raise HTTPException(404)
+
+    def _with_cookidoo[T](call: Callable[[CookidooApi], T]) -> tuple[T | None, str]:
+        """Zapytanie własnym klientem pod blokadą importu: (wynik, "") albo (None, komunikat błędu)."""
+        if not import_lock.acquire(blocking=False):
+            return None, BUSY_MESSAGE
+        try:
+            with cookidoo_client() as client:
+                return call(client), ""
+        except CookidooError as exc:  # nasz komunikat, bezpieczny
+            return None, str(exc)
+        except Exception as exc:  # noqa: BLE001 — tylko typ (komunikat może zawierać tokeny i adresy)
+            log.warning("Cookidoo: błąd zapytania z katalogu (%s)", type(exc).__name__)
+            return None, f"Cookidoo: nieoczekiwany błąd ({type(exc).__name__})"
+        finally:
+            import_lock.release()
+
+    def _search_page(
+        request: Request,
+        q: str,
+        hits: list[SearchHit] | None,
+        error: str,
+        notice: str = "",
+        root: str = "../",
+    ) -> Response:
+        return page(
+            request,
+            "cookidoo.html",
+            page_title="Szukaj w Cookidoo",
+            root=root,
+            q=q,
+            hits=hits,
+            known=store.recipe_ids_by_source_id("cookidoo") if hits else {},
+            error=error,
+            notice=notice,
+            query_max=QUERY_MAX,
+        )
+
+    # przed ``/katalog/{recipe_id}``; ``def``, bo klient Cookidoo ma własną pętlę asyncio
+    @router.get("/katalog/cookidoo")
+    def cookidoo_search(request: Request, q: str = "", notice: str = "") -> Response:
+        _require_cookidoo()
+        q = q.strip()[:QUERY_MAX]
+        hits, error = _with_cookidoo(lambda client: client.search(q)) if q else (None, "")
+        return _search_page(request, q, hits, error, notice)
+
+    @router.post("/katalog/cookidoo/dodaj")
+    def cookidoo_add(request: Request, recipe_id: str = Form(""), q: str = Form("")) -> Response:
+        """Ręczne dodanie przepisu z sercem; poza dziennym limitem importu."""
+        _require_cookidoo()
+        if not is_recipe_id(recipe_id):
+            raise HTTPException(404)
+        q = q.strip()[:QUERY_MAX]
+        url = URL_PREFIX + recipe_id
+
+        def back(code: str) -> Response:
+            return RedirectResponse(f"../cookidoo?{urlencode({'q': q, 'notice': code})}", status_code=303)
+
+        def add(client: CookidooApi) -> bool:
+            """False = przepis bez składników."""
+            source = CookidooSource(client, store)
+            recipe = source.parse(url, source.fetch(url))
+            if recipe is None:
+                return False
+            store.set_flag(store.upsert_recipe(recipe, meta_from_rules(recipe)), "liked", True)
+            return True
+
+        existing = store.recipe_ids_by_source_id("cookidoo").get(url)
+        if existing is not None:  # bez sieci i bez blokady
+            store.set_flag(existing, "liked", True)
+            return back("jest")
+        done, error = _with_cookidoo(add)
+        if not done:
+            # strona renderowana pod ``…/cookidoo/dodaj``: o poziom głębiej niż wyniki
+            return _search_page(request, q, None, error or NO_INGREDIENTS_MESSAGE, root="../../")
+        return back("dodano")
 
     @router.get("/katalog/{recipe_id}")
     def detail(

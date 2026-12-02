@@ -26,6 +26,14 @@
   </ul>
 </section>
 
+{% if cookidoo_enabled %}
+<form class="dz-card dz-filters" method="get" action="katalog/cookidoo" aria-label="Wyszukiwanie w Cookidoo">
+  <label>Fraza
+    <input type="search" name="q" maxlength="{{ query_max }}" required></label>
+  <button class="dz-btn" type="submit">Szukaj w Cookidoo</button>
+</form>
+{% endif %}
+
 <form class="dz-card dz-filters" method="get" action="katalog" aria-label="Filtry katalogu">
   <label>Znajomość od (%)
     <input type="number" name="prog" min="0" max="100" step="5" value="{{ f.prog }}" inputmode="numeric"></label>

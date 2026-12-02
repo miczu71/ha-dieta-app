@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import threading
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -25,7 +26,7 @@ from ..cookidoo_push import CookidooPusher
 from ..garmin_service import GarminService, GarminView
 from ..garmin_sync import start as start_garmin_sync
 from ..names import person_name, validate_name
-from ..pipeline import CrawlRunner, cookidoo_client_factory, default_crawl_runner
+from ..pipeline import CookidooClientFactory, CrawlRunner, cookidoo_client_factory, default_crawl_runner
 from ..plan_service import monday, plan_config
 from ..planner import DISPLAY_SLOTS, SLOT_NAMES_PL
 from ..settings import Settings
@@ -174,6 +175,8 @@ def create_app(
     garmin_http: garmin.Http | None = None,
     garmin_now: Callable[[], float] | None = None,
     cookidoo_pusher: CookidooPusher | None = None,
+    cookidoo_client: CookidooClientFactory | None = None,
+    import_lock: threading.Lock | None = None,
 ) -> FastAPI:
     store = Store(settings.db_path)
     zepp_service = ZeppService(store, http=zepp_http or zepp.default_http, now=zepp_now or time.time)
@@ -181,7 +184,8 @@ def create_app(
         store, http=garmin_http or garmin.default_http, now=garmin_now or time.time
     )
     runner = sync_runner or default_runner(settings, store)
-    crawler = crawl_runner or default_crawl_runner(settings, store)
+    import_lock = import_lock or threading.Lock()  # import katalogu i ręczne zapytania Cookidoo
+    crawler = crawl_runner or default_crawl_runner(settings, store, import_lock)
     pusher = cookidoo_pusher or CookidooPusher(store, settings, cookidoo_client_factory(settings, store))
 
     @asynccontextmanager
@@ -210,7 +214,8 @@ def create_app(
     templates = Jinja2Templates(directory=str(WEB_DIR / "templates"))
     app.mount("/static", StaticFiles(directory=str(WEB_DIR / "static")), name="static")
     app.include_router(make_router(settings, store, templates, runner))
-    app.include_router(make_catalog_router(settings, store, templates, crawler))
+    search_client = cookidoo_client or cookidoo_client_factory(settings, store)
+    app.include_router(make_catalog_router(settings, store, templates, crawler, search_client, import_lock))
     app.include_router(make_plan_router(settings, store, templates, pusher))
     app.include_router(make_dzis_router(settings, store, templates))
     app.include_router(make_lista_router(settings, store, templates))

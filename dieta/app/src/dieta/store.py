@@ -1570,6 +1570,11 @@ class Store:
             rows = conn.execute("SELECT source_id FROM recipe WHERE source = ?", (source,)).fetchall()
         return {row[0] for row in rows}
 
+    def recipe_ids_by_source_id(self, source: str) -> dict[str, int]:
+        with closing(self._connect()) as conn:
+            rows = conn.execute("SELECT source_id, id FROM recipe WHERE source = ?", (source,)).fetchall()
+        return {str(source_id): int(recipe_id) for source_id, recipe_id in rows}
+
     def recipe_count(self, source: str) -> int:
         with closing(self._connect()) as conn:
             return int(conn.execute("SELECT COUNT(*) FROM recipe WHERE source = ?", (source,)).fetchone()[0])

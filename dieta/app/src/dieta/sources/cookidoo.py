@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date
 from functools import partial
 from itertools import zip_longest
@@ -51,6 +52,18 @@ class CookidooLoginBlocked(CookidooAbort):
 OnError = Callable[[CookidooError], None]
 
 
+@dataclass(frozen=True)
+class SearchHit:
+    id: str
+    name: str
+    thumbnail: str | None
+    url: str
+
+
+def is_recipe_id(value: str) -> bool:
+    return _ID_RE.fullmatch(value) is not None
+
+
 class CookidooApi(Protocol):
     def custom_recipe_ids(self, on_error: OnError | None = None) -> list[str]:
         """``on_error`` dostaje błąd pojedynczej strony (reszta stron dochodzi); None = błąd leci dalej."""
@@ -59,6 +72,10 @@ class CookidooApi(Protocol):
     def managed_recipe_ids(self, on_error: OnError | None = None) -> list[str]: ...
 
     def search_ids(self, category_id: str, page: int) -> list[str]: ...
+
+    def search(self, query: str, page: int = 0, *, ratings: str | None = None) -> list[SearchHit]:
+        """Wyszukiwanie frazą; tylko przepisy serwisu."""
+        ...
 
     def details(self, recipe_id: str) -> dict[str, Any]: ...
 
