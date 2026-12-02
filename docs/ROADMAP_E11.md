@@ -75,14 +75,21 @@ Kopia planu → `docs/ROADMAP_E11.md` w repo i commit docs. Potem C0: instrukcja
 Na każdym etapie: ruff, mypy i pytest w `dieta/app`, verifier ACCEPT. Na żywo po wydaniu: punkty z sekcji „Wydanie” oraz logi add-onu bez wyjątków przez SSH `docker logs`.
 
 ## Stan
-C0: **W TOKU 2026-12-02** — sonda gotowa (`~/dev/dieta-spike/scripts/c0_cookidoo.py`, venv `.venv-cookidoo`), czeka na login usera.
-1. User w terminalu: `bash ~/dev/dieta-spike/scripts/set_cookidoo_secret.sh`.
-2. Sonda: `secret-run cookidoo -- ~/dev/dieta-spike/.venv-cookidoo/bin/python ~/dev/dieta-spike/scripts/c0_cookidoo.py`.
-3. Bramka: wyszukiwanie PL działa i ≥80% próbki ma kcal → potem `docs/PLAN_E11_C1.md`.
+C0 zaliczone, **C1 ZROBIONE 2026-12-02** (`5946ac2` + poprawka jednostek kcal), niewydane i niezapushowane.
+Następny: **C2** (`docs/PLAN_E11_C2.md`). Wydanie 0.8.0 dopiero po C3 (bez bumpu wersji w etapach).
 
-Wersja biblioteki: **0.18.4**. 0.19.0 wymaga `firebase-messaging~=0.4`, które nie rozwiązuje się przy
-`pip --only-binary=:all:` dla musl/py3.12 (Dockerfile); 0.18.4 ma same koła i potrzebne metody.
-Pole wyników wyszukiwania to `recipes` (nie `hits`, jak w starej sondzie E0).
+C1 — weryfikacja: 1048 testów jednym przebiegiem, ruff/mypy czyste, verifier REJECT (błąd `parse` nie liczony) →
+poprawione; po poprawce jednostek tylko testy Cookidoo (69). Na żywo (odczyt, tymczasowa baza): `list_urls`
+zwraca przepisy, druga sesja na zapisanym tokenie działa, kcal w próbce 40: 33 przed poprawką jednostek, 5 z 7 braków to
+`1 + „kromkę/porcja/porcje”` (teraz liczone). Stronicowanie: `page` od 0, zawsze 20 pozycji, kategoria bez `query` działa.
+
+Do przeglądu przed wydaniem (nieblokujące):
+- przepis, na którym padł 3. błąd sieci (abort), dostaje licznik porażek;
+- trwale zepsuta kategoria/strona kolekcji wstrzymuje kursor wyszukiwania;
+- baner `auth_error` zostaje po restarcie do pierwszego udanego logowania;
+- do ~43 zapytań listujących na przebieg poza dziennym limitem.
+
+Przy wydaniu: istniejące instalacje mają własną listę `sources` → user dopisuje `cookidoo` i wpisuje login w opcjach.
 
 ## C0 — wynik: BRAMKA ZALICZONA (2026-12-02)
 Sonda `~/dev/dieta-spike/scripts/c0_cookidoo.py` (0.18.4, tylko odczyt), próbka `~/dev/dieta-spike/data/c0_cookidoo.json` (24 przepisy).

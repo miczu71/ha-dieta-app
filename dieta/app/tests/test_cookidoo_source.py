@@ -198,7 +198,7 @@ def test_parse_per_portion(store: Store) -> None:
     assert r.tags == ("thermomix", "Zupy") and r.category_hint == "obiad"
 
 
-@pytest.mark.parametrize("unit", ["sztukę", "kawałek"])
+@pytest.mark.parametrize("unit", ["sztukę", "kawałek", "kromkę", "porcja", "porcje"])
 def test_parse_other_units(store: Store, unit: str) -> None:
     r = _parse(store, nutrition_groups=_nutrition(1, unit, kcal=90))
     assert r is not None and (r.kcal, r.protein) == (90, None)
@@ -210,7 +210,7 @@ def test_parse_per_100g_keeps_only_kcal_100g(store: Store) -> None:
     assert (r.kcal, r.protein, r.carbs, r.fat, r.kcal_100g) == (None, None, None, None, 150)
 
 
-@pytest.mark.parametrize("groups", [[], _nutrition(1, "litr", kcal=150), _nutrition(2, "porcję", kcal=150)])
+@pytest.mark.parametrize("groups", [[], _nutrition(1, "g", kcal=150), _nutrition(2, "porcję", kcal=150)])
 def test_parse_without_usable_kcal(store: Store, groups: list[dict[str, Any]]) -> None:
     r = _parse(store, nutrition_groups=groups, serving_size=0, total_time=0)
     assert r is not None

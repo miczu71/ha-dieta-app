@@ -26,7 +26,6 @@ SEARCH_CATEGORIES = tuple(
 )
 CURSOR_KEY = "cookidoo_search_page"
 MAX_LEVELS = 3  # tyle stron wyszukiwania (po wszystkich kategoriach) najwyżej na przebieg
-PORTION_UNITS = ("porcję", "sztukę", "kawałek")
 FAIL_PREFIX = "cookidoo_fail:"  # + id przepisu; wartość „<liczba różnych dni>:<ostatni dzień ISO>”
 MAX_FAIL_DAYS = 3  # po tylu różnych dniach z błędem przepis trafia do ``crawl_skip``
 
@@ -86,7 +85,8 @@ def _nutrition(data: dict[str, Any]) -> tuple[dict[str, float], float | None]:
         for entry in group.get("recipe_nutritions") or []:
             values = {str(n["type"]): float(n["number"]) for n in entry.get("nutritions") or []}
             quantity, unit = entry.get("quantity"), entry.get("unit_notation")
-            if quantity == 1 and unit in PORTION_UNITS and "kcal" in values:
+            # 1 + dowolna jednostka poza gramem („porcję”, „kromkę”…) = wartości na jedną sztukę
+            if quantity == 1 and unit != "g" and "kcal" in values:
                 return values, None
             if quantity == 100 and unit == "g":
                 kcal_100g = values.get("kcal", kcal_100g)
