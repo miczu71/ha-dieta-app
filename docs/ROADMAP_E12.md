@@ -17,3 +17,5 @@ w tym stanie (np. „Usuń z Cookidoo”) albo cofnięcie także zatwierdzenia.
 Planer wybrał przepis „(BLW, dla dzieci)” jako obiad dorosłych, skalowany do ok. 1,8 porcji. Filtr: takie
 przepisy nie wchodzą do planu. Do ustalenia w planie: po czym rozpoznawać (tytuł, tagi, kategoria źródła) i czy
 ulubione/ręcznie wybrane są wyjątkiem.
+
+2026-12-02: realizowane razem w wydaniu 0.10.0 — patrz `docs/ROADMAP_0.10.0.md`.

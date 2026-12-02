@@ -40,3 +40,5 @@ Poprzednia wersja przez Supervisor; bez zmian schematu w planie (jeśli E14a/wyw
 
 ## Stan
 - 2026-12-02: zapisane w kolejce; nic nie zaimplementowane.
+
+2026-12-02: realizowane razem w wydaniu 0.10.0 — patrz `docs/ROADMAP_0.10.0.md`.

@@ -1,0 +1,94 @@
+# Dieta 0.10.0 — E12 + E14 + drobne z E10 (jedno wydanie)
+
+## Kontekst
+Dieta 0.9.0 na żywo; w kolejce E12 (kolejność posiłków, „Cofnij”, BLW), E14 (wyszukiwanie w Cookidoo) i drobne z E10.
+User (2026-12-02): wszystko w jednym wydaniu. Decyzje wywiadu:
+- „Cofnij” przy zatwierdzonym planie cofa zatwierdzenie (szkic + czyszczenie Cookidoo).
+- BLW/dla dzieci: planer pomija, chyba że przepis ma serce; w Katalogu oznaczenie.
+- E14 A: „Dodaj” poza limitem dziennym, od razu serce. B: połowa nocnego importu pod 30-dniowe najczęściej kupowane
+  składniki z oceną ≥4, połowa kategorie jak dziś; bez listy wykluczeń.
+- Drobne E10: Katalog+500, szablony, formularz składników. Limit czasu OFF/LLM — NIE.
+- Duża optymalizacja: zakładka Plan przełącza się bardzo wolno (etap E15, robiony najpierw).
+
+Sukces: kolejność dnia w każdym widoku; Cofnij po Zatwierdź = szkic i puste Cookidoo; brak BLW w planie;
+fraza w Katalogu dodaje przepis; nocny import przynosi przepisy z kupowanymi składnikami; drobne naprawione.
+
+Repo `/config/addons/ha-dieta-app` (`main`), kod `dieta/app/src/dieta`. Pierwszy krok: ten plan → `docs/ROADMAP_0.10.0.md`
+(+ odnośniki w ROADMAP_E12/E14). Testy: `cd dieta/app && uv run --extra dev pytest -q -p no:cacheprovider
+--basetemp=/dev/shm/d010 -o tmp_path_retention_policy=failed`; `uv run ruff check . && uv run ruff format --check . && uv run --extra dev mypy`.
+Bez migracji schematu (flaga BLW liczona w locie).
+
+## Etapy (commity; workery w worktree `wt new`, verifier po każdym, `tdd`, `addon-conventions`)
+
+**E15 — wydajność zakładki Plan (pierwsza, sonnet-worker, ryzyko: planer).** Pomiar na żywo 2026-12-02 (0.9.0):
+GET `/plan` 15–21 s (Dziś 0,3, Lista 0,4, Katalog 1,7, Bilans 0,2). cProfile na kopii bazy: `view` 14,3 s, z czego
+`build_pool` 14,2 s → `_candidate` → `_main_ingredient` → `store.recipe_ingredient_names` **3534× osobne zapytanie
+i nowe połączenie SQLite** (~12 s); `store.recipes()`/`_recipe_rows` 2,1 s; `plan_cost` 0,15 s na ciepło (5 s na zimno).
+Zmiany:
+1. `store.recipe_ingredient_names_many(ids)` — jedno zapytanie dla całej puli; `build_pool` z niego korzysta.
+2. `view` nie buduje całej puli: kandydaci tylko dla przepisów z bieżącego planu (`extra_ids`), jeśli `planner.evaluate`
+   potrzebuje tylko ich (worker sprawdza testem; inaczej zostaje pełna pula z pkt 1 i 3).
+3. Pamięć podręczna puli w procesie, kluczowana licznikiem zmian katalogu/flag/ustawień (unieważniana przy `upsert_recipe`,
+   `set_flag`, imporcie, zmianie profili) — przyspiesza też Generuj/Wymień.
+4. Zmierzyć ponownie; jeśli Katalog nadal >1 s — sprawdzić `_recipe_rows` (N zapytań na 16 wywołań).
+Cel (kontrakt pomiaru, skrypt `~/dev/dieta-spike/scripts/time_tabs.py`, 3 przebiegi, mediana): `/plan` ≤ 1 s na ciepło,
+Generuj/Wymień ≤ 3 s, wyniki planera identyczne jak przed zmianą przy tym samym seedzie (test porównawczy na kopii bazy).
+DONE: testy jednostkowe + test równoważności puli (stara vs nowa ścieżka), pomiar w ROADMAP.
+
+**E12a — kolejność wyświetlania** (haiku-worker). `planner.SLOTS` steruje losowaniem (`planner.py:197-204,512-518`) —
+NIE zmieniać. Nowa stała `DISPLAY_SLOTS = (breakfast, snack1, lunch, snack2, dinner)` w `planner.py`; użyć w miejscach
+wyświetlania: `plan_service.py:540`, `realization.py:183,411,453`, `web/dzis.py:454`, `web/app.py:104,256`.
+DONE: test kolejności dla Plan/Dziś/Bilans/profili; testy planera bez zmian.
+
+**E12b — Cofnij cofa zatwierdzenie** (sonnet-worker, ryzyko: Cookidoo). `approve` (`plan_service.py:391`) zapisuje
+snapshot (`save_undo`) przed `status='approved'` → istniejąca ścieżka `undo` przywraca `draft`, handler `web/plan.py:154-158`
+robi `submit(push=False)`. Fallback dla planów zatwierdzonych przed 0.10.0: brak snapshotu + `approved` → `draft`
++ `submit(push=False)` i komunikat „Cofnięto zatwierdzenie”. Gałąź `NOTICE_COOKIDOO_CLEANUP` zostaje tylko dla szkicu z resztkami.
+DONE: testy obu ścieżek (z i bez snapshotu), Zatwierdź→Cofnij→Zatwierdź działa.
+
+**E12c — BLW** (haiku-worker). `is_kids(title, tags)`: regex `\bBLW\b|dla dzieci|dla niemowl|niemowl|dla malucha`
+(bez rozróżniania wielkości). `build_pool` (`plan_service.py:199-210`): pomiń, gdy `is_kids and not liked`
+(nie ruszać `extra_ids`). Oznaczenie „dla dzieci” w `_flags.html`/Katalogu.
+DONE: testy puli (BLW bez serca poza, z sercem w puli), oznaczenie w Katalogu.
+
+**E10-fix — drobne** (haiku-worker):
+- „← Katalog” i link do szczegółu niosą `qs` z filtrami i stroną (`web/catalog.py:75-78,171`, `katalog.html:50`, `przepis.html:6`).
+- `POST /wpis` (`web/dzis.py:279`): `LookupError` z `store.save_entries` → komunikat zamiast 500.
+- Szablon o nazwie istniejącej w innym posiłku: odmowa z komunikatem (bez zmiany `UNIQUE`); edycja wpisu z szablonu
+  zachowuje tytuł (`web/dzis.py:254-290`).
+- Wyczyszczona waga sztuki zapisywana (`own_meals.py:327-332,373,405,469`) — najpierw test odtwarzający.
+- `describe` zwraca nazwy pominiętych pozycji (`own_meals.py:186-199`), komunikat `web/dzis.py:324` je wypisuje.
+- „Własne posiłki” w profilu: jedna kolumna przy 390 px (CSS).
+DONE: test na każdy punkt (CSS — zrzut 390 px na żywo przy wydaniu).
+
+**E14a — sonda Cookidoo (bramka, tylko odczyt)** — ja. `~/dev/dieta-spike/scripts/cookidoo_search_probe.py`,
+`! secret-run cookidoo -- …` (uruchamia user albo ja po ocenie wyjścia), kilkanaście zapytań, odstęp ≥1 s:
+`query`, `ingredients` (PL, AND/OR), `ratings`, stronicowanie z filtrami. NO-GO filtra → E14c bez niego; jeśli
+`ingredients`/`query` nie działa w ogóle → E14c przez `query` z nazwą składnika; zapisuję w ROADMAP.
+
+**E14b — „Szukaj w Cookidoo” w Katalogu** (sonnet-worker). Protokół `CookidooApi` + `CookidooClient`: `search(query, page, **filtry)`.
+`GET /katalog/cookidoo?q=` (tylko na przycisk) → lista (nazwa, miniatura, link, „już w katalogu”); `POST /katalog/cookidoo/dodaj`
+→ `fetch`+`parse`+`upsert_recipe(meta_from_rules)` + `set_flag(liked)`, poza licznikiem `crawl_used`. Wspólna blokada z nocnym
+importem (`pipeline.py:357` — non-blocking; zajęta → baner „Trwa import, spróbuj za chwilę”). Widoczne tylko z kontem;
+błąd/blokada logowania → baner. Klient przez `cookidoo_client_factory`. DONE: testy z fałszywym klientem (lista, dodanie, duplikat, blokada, błąd).
+
+**E14c — celowany nocny import** (sonnet-worker). `store.top_ingredients(days=30, n)`: z `purchase.dates_json` + mapowania
+produkt→składnik. W `sources/cookidoo.py` `_search`: połowa limitu na zapytania pod top składniki (filtr oceny ≥4 wg E14a),
+reszta kategorie; kolekcje własne nadal pierwsze; ten sam `cookidoo_daily_limit`. DONE: testy proporcji, kolejności i limitu.
+
+**Wydanie 0.10.0**: `simplify` → `code-review high` + silent-failure-hunter + pr-test-analyzer + security (general-purpose,
+`<v0.9.0>..HEAD`) → poprawki → `release` (bump `dieta/config.yaml`, CHANGELOG, opublikowane) → na żywo (Playwright-HA, 390/1280):
+czas zakładek tym samym skryptem co w E15 (Plan ≤ 1 s), kolejność dnia, Cofnij po Zatwierdź (API Cookidoo puste), brak BLW w nowym planie, wyszukanie+dodanie przepisu, Katalog wraca
+z filtrami; nocny import sprawdzam następnego dnia (licznik, przepisy z top składników). Zamknięcie ROADMAP + notatka pamięci.
+
+## Rollback
+Supervisor → 0.9.0 (bez migracji schematu). Przepisy dodane ręcznie zostają w katalogu (nieszkodliwe).
+Sonda E14a tylko odczyt.
+
+## Ryzyka
+- Nieoficjalne API Cookidoo / blokada konta: odstęp i licznik błędów jak w imporcie, wyszukiwanie tylko na przycisk.
+- `approve` nadpisuje jedyny snapshot (jednokrokowe Cofnij) — zamierzone.
+- Regex BLW może złapać fałszywie (np. „dla dzieci i dorosłych”) — serce to obejście.
+
+## Stan
+- 2026-12-02: plan zatwierdzony; start E15.
