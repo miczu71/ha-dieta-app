@@ -233,7 +233,7 @@ def build_pool(store: Store, settings: Settings, extra_ids: Iterable[int] = ()) 
     rows = [
         r
         for r in store.recipes(stat_map, DEFAULT_BASICS)
-        if r.meal_category in CATEGORY_SLOTS and _kcal_ok(r)
+        if r.meal_category in CATEGORY_SLOTS and _kcal_ok(r) and not (r.is_kids and not r.liked)
     ]
     known = {r.id for r in rows}
     rows += _recipe_rows(store, stat_map, sorted(set(extra_ids) - known))

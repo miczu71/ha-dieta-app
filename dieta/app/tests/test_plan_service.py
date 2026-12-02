@@ -474,3 +474,47 @@ def test_pool_marks_cookidoo_source(tmp_path: Path) -> None:
     flags = {c.title: c.cookidoo for c in svc.build_pool(store, settings).items}
     assert flags["Przepis z Cookidoo"] is True
     assert flags["lunch 0"] is False
+
+
+def test_is_kids_matches_tag_or_title_case_insensitive() -> None:
+    from dieta.store import is_kids
+
+    assert is_kids("Owsianka BLW", ())
+    assert is_kids("Zupa z dynią", ("blw",))
+    assert is_kids("Kaszka dla dzieci", ())
+    assert is_kids("Mus dla niemowląt", ())
+    assert is_kids("Obiad dla malucha", ())
+    assert not is_kids("Obiad", ("dla", "dzieci"))  # każdy tag osobno, bez łączenia
+    assert not is_kids("Kurczak z ryżem", ("obiad", "szybkie"))
+    assert not is_kids("Blwa z sałatą", ())
+
+
+def test_pool_skips_kids_recipes_unless_liked(tmp_path: Path) -> None:
+    store, settings, _ = _setup(tmp_path, people=())
+    blw = store.upsert_recipe(
+        _recipe("blw1", "Owsianka BLW", 300.0), RecipeMeta("breakfast", 3, True, "rule")
+    )
+    kids = store.upsert_recipe(
+        _recipe("kid1", "Mus dla dzieci", 300.0), RecipeMeta("breakfast", 3, True, "rule")
+    )
+    got = {c.id for c in svc.build_pool(store, settings).items}
+    assert blw not in got and kids not in got
+    store.set_flag(blw, "liked")
+    got = {c.id for c in svc.build_pool(store, settings).items}
+    assert blw in got and kids not in got
+
+
+def test_pool_skips_kids_recipe_matched_by_tag(tmp_path: Path) -> None:
+    store, settings, ids = _setup(tmp_path, people=())
+    tagged = dataclasses.replace(_recipe("tag1", "Zupa z dyni", 300.0), tags=("BLW",))
+    rid = store.upsert_recipe(tagged, RecipeMeta("lunch", 3, True, "rule"))
+    got = {c.id for c in svc.build_pool(store, settings).items}
+    assert rid not in got
+    assert ids[0] in got
+
+
+def test_pool_keeps_kids_recipe_already_in_plan(tmp_path: Path) -> None:
+    store, settings, _ = _setup(tmp_path, people=())
+    kids = store.upsert_recipe(_recipe("blw3", "Zupka BLW", 300.0), RecipeMeta("lunch", 3, True, "rule"))
+    got = {c.id for c in svc.build_pool(store, settings, extra_ids=[kids]).items}
+    assert kids in got

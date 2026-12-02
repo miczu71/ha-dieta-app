@@ -275,3 +275,16 @@ def test_cookidoo_hidden_without_login_or_when_disabled(tmp_path: Path, over: di
     page = _cookidoo_page(tmp_path, "a@example.org", **over)
     assert "odswiez?zrodlo=lidl" in page
     assert "odswiez?zrodlo=cookidoo" not in page and BANNER not in page
+
+
+def test_kids_recipe_chip_in_catalog_and_detail(tmp_path: Path) -> None:
+    client, store, _ = _client(tmp_path)
+    ids = _demo(store)
+    kids = store.upsert_recipe(
+        _recipe("k", "Mus dla dzieci", ("marchew",)), RecipeMeta("lunch", 3, True, "rule")
+    )
+    chip = 'dz-chip dz-chip--plain">dla dzieci<'
+    catalog = client.get("/katalog?prog=0").text
+    assert catalog.count(chip) == 1
+    assert client.get(f"/katalog/{kids}").text.count(chip) == 1
+    assert chip not in client.get(f"/katalog/{ids['dobry']}").text

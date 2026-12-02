@@ -7,6 +7,7 @@ Schemat wersjonowany przez ``PRAGMA user_version``; kolejne migracje dopisujemy 
 import calendar
 import itertools
 import json
+import re
 import shutil
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -525,6 +526,14 @@ class RecipeMeta:
     status: MetaStatus
 
 
+_KIDS_RE = re.compile(r"\bBLW\b|dla dzieci|dla niemowl|niemowl|dla malucha", re.IGNORECASE)
+
+
+def is_kids(title: str, tags: Iterable[str]) -> bool:
+    """Przepis dla dzieci/BLW: dopasowanie w tytule i w każdym tagu osobno."""
+    return any(_KIDS_RE.search(text) for text in (title, *tags))
+
+
 @dataclass(frozen=True)
 class RecipeRow:
     id: int
@@ -554,6 +563,10 @@ class RecipeRow:
     servings_estimated: bool = False
     est_unknown: tuple[str, ...] = ()
     est_assumed: int = 0
+
+    @property
+    def is_kids(self) -> bool:
+        return is_kids(self.title, self.tags)
 
 
 @dataclass(frozen=True)
