@@ -37,6 +37,9 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 SLOTS: tuple[str, ...] = ("breakfast", "lunch", "dinner", "snack1", "snack2")
+# Kolejność wyświetlania w ciągu dnia (śniadanie, II śniadanie, obiad, podwieczorek, kolacja).
+# Tylko do ekranów; losowanie planera korzysta z SLOTS.
+DISPLAY_SLOTS: tuple[str, ...] = ("breakfast", "snack1", "lunch", "snack2", "dinner")
 SLOT_NAMES_PL = {
     "breakfast": "śniadanie",
     "lunch": "obiad",

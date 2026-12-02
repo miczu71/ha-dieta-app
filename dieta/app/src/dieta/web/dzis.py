@@ -451,7 +451,7 @@ def make_dzis_router(
         labels = [person_name(store, settings, pid) for pid in PERSON_IDS]
         saved = store.own_meals()
         slots = []
-        for slot in planner.SLOTS:
+        for slot in planner.DISPLAY_SLOTS:
             meal = next((m for m in view.meals if m.slot == slot), None)
             own = [o for o in view.own if o.slot == slot]
             if meal is not None or own:

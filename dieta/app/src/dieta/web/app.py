@@ -27,7 +27,7 @@ from ..garmin_sync import start as start_garmin_sync
 from ..names import person_name, validate_name
 from ..pipeline import CrawlRunner, cookidoo_client_factory, default_crawl_runner
 from ..plan_service import monday, plan_config
-from ..planner import SLOT_NAMES_PL, SLOTS
+from ..planner import DISPLAY_SLOTS, SLOT_NAMES_PL
 from ..settings import Settings
 from ..store import PERSON_IDS, BodyRow, Profile, Store
 from ..targets import KCAL_MAX, KCAL_MIN, kcal_suggestion, person_targets
@@ -101,7 +101,7 @@ class Card:
 def enabled_slots(settings: Settings) -> list[str]:
     """Sloty z udziałem > 0% w opcjach add-onu."""
     pct = plan_config(settings).slot_pct
-    return [s for s in SLOTS if pct.get(s, 0) > 0]
+    return [s for s in DISPLAY_SLOTS if pct.get(s, 0) > 0]
 
 
 def _weekly(points: list[tuple[date, float]]) -> list[tuple[date, float]]:

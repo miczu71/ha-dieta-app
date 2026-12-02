@@ -555,7 +555,7 @@ def view(store: Store, settings: Settings, week_start: date) -> PlanView:
             name=DAY_NAMES[bal.day],
             date=week_start + timedelta(days=bal.day),
             people=(_balance(bal.p1, labels[0]), _balance(bal.p2, labels[1])),
-            meals=tuple(sorted(meals_by_day[bal.day], key=lambda x: planner.SLOTS.index(x.slot))),
+            meals=tuple(sorted(meals_by_day[bal.day], key=lambda x: planner.DISPLAY_SLOTS.index(x.slot))),
         )
         for bal in balances
     )

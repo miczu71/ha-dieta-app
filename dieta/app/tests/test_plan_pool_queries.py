@@ -184,9 +184,9 @@ def test_view_reads_only_plan_recipes(tmp_path: Path, monkeypatch: pytest.Monkey
     before = svc.view(store, settings, WEEK)
     got = [(m.title, m.recipe_id, m.kcal1, m.kcal2, m.estimated, m.minutes) for m in before.days[0].meals]
     assert got == [
+        ("E", ids["E"], 200, 300, True, 30),  # II śniadanie przed obiadem (DISPLAY_SLOTS)
         ("A", ids["A"], 400, 600, False, 30),
         ("D", ids["D"], 350, 525, True, 30),
-        ("E", ids["E"], 200, 300, True, 30),
     ]
     p1 = before.days[0].people[0]
     assert p1 is not None and p1.kcal == 950

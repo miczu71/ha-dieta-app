@@ -180,7 +180,7 @@ def _valid_input(
 def _enabled_own(own: Sequence[Sequence[str]], pct: Mapping[str, float]) -> dict[int, tuple[str, ...]]:
     """Sloty własne osób zawężone do włączonych (udział > 0), w kolejności dnia."""
     return {
-        pid: tuple(s for s in planner.SLOTS if s in own[i] and pct.get(s, 0) > 0)
+        pid: tuple(s for s in planner.DISPLAY_SLOTS if s in own[i] and pct.get(s, 0) > 0)
         for i, pid in enumerate(PERSON_IDS)
     }
 
@@ -408,7 +408,7 @@ def day_log(store: Store, settings: Settings, day: date, today: date) -> DayLog:
         sessions: dict[int, PlanSession] = {s.id: s for s in store.plan_sessions(plan.id)}
         by_id = candidates_for(store, settings, {s.recipe_id for s in sessions.values()})
         plan_meals = [m for m in all_meals if m.day == day.weekday()]
-        for m in sorted(plan_meals, key=lambda x: planner.SLOTS.index(x.slot)):
+        for m in sorted(plan_meals, key=lambda x: planner.DISPLAY_SLOTS.index(x.slot)):
             sess = sessions.get(m.session_id)
             cand = None if sess is None else by_id.get(sess.recipe_id)
             if sess is None or cand is None:
@@ -450,7 +450,7 @@ def day_log(store: Store, settings: Settings, day: date, today: date) -> DayLog:
     own_keys = {(pid, slot) for pid, slots in own_slots.items() for slot in slots}
     own: list[OwnMeal] = []
     for pid, slot in sorted(
-        (own_keys | set(entries)) - planned, key=lambda k: (planner.SLOTS.index(k[1]), k[0])
+        (own_keys | set(entries)) - planned, key=lambda k: (planner.DISPLAY_SLOTS.index(k[1]), k[0])
     ):
         e = entries.get((pid, slot))
         target = targets[pid]
