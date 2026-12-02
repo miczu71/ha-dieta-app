@@ -73,3 +73,13 @@ Kopia planu → `docs/ROADMAP_E11.md` w repo i commit docs. Potem C0: instrukcja
 
 ## Weryfikacja
 Na każdym etapie: ruff, mypy i pytest w `dieta/app`, verifier ACCEPT. Na żywo po wydaniu: punkty z sekcji „Wydanie” oraz logi add-onu bez wyjątków przez SSH `docker logs`.
+
+## Stan
+C0: **W TOKU 2026-12-02** — sonda gotowa (`~/dev/dieta-spike/scripts/c0_cookidoo.py`, venv `.venv-cookidoo`), czeka na login usera.
+1. User w terminalu: `bash ~/dev/dieta-spike/scripts/set_cookidoo_secret.sh`.
+2. Sonda: `secret-run cookidoo -- ~/dev/dieta-spike/.venv-cookidoo/bin/python ~/dev/dieta-spike/scripts/c0_cookidoo.py`.
+3. Bramka: wyszukiwanie PL działa i ≥80% próbki ma kcal → potem `docs/PLAN_E11_C1.md`.
+
+Wersja biblioteki: **0.18.4**. 0.19.0 wymaga `firebase-messaging~=0.4`, które nie rozwiązuje się przy
+`pip --only-binary=:all:` dla musl/py3.12 (Dockerfile); 0.18.4 ma same koła i potrzebne metody.
+Pole wyników wyszukiwania to `recipes` (nie `hits`, jak w starej sondzie E0).
