@@ -116,6 +116,17 @@ def test_recipe_lines_many_matches_single_lookups(tmp_path: Path, monkeypatch: p
     assert store.recipe_lines_many(wanted) == {rid: store.recipe_lines(rid) for rid in wanted}
 
 
+def test_recipes_by_ids_keeps_order_and_skips_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, _, ids = _setup(tmp_path, monkeypatch)
+    wanted = [ids["C"], 999_999, ids["A"], ids["E"]]
+    got = store.recipes_by_ids(wanted, {}, DEFAULT_BASICS)
+    assert got == [store.recipe(ids[key], {}, DEFAULT_BASICS) for key in ("C", "A", "E")]
+    assert got[1].familiarity.total > 0
+    assert store.recipes_by_ids([], {}, DEFAULT_BASICS) == []
+
+
 def test_ingredient_names_many_handles_more_ids_than_sqlite_variables(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

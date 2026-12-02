@@ -1,15 +1,12 @@
 {% extends "base.html" %}
+{% from "_cookidoo.html" import search_form %}
 {% block content %}
 <p class="dz-sub"><a class="dz-link" href="{{ root }}katalog">← Katalog</a></p>
 {% if notice == 'dodano' %}<p class="dz-ok" role="status">Dodano przepis do katalogu i polubionych.</p>{% endif %}
 {% if notice == 'jest' %}<p class="dz-ok" role="status">Ten przepis jest już w katalogu — oznaczono go sercem.</p>{% endif %}
 {% if error %}<p class="dz-err" role="alert">{{ error }}</p>{% endif %}
 
-<form class="dz-card dz-filters" method="get" action="{{ root }}katalog/cookidoo" aria-label="Wyszukiwanie w Cookidoo">
-  <label>Fraza
-    <input type="search" name="q" value="{{ q }}" maxlength="{{ query_max }}" required></label>
-  <button class="dz-btn" type="submit">Szukaj w Cookidoo</button>
-</form>
+{{ search_form(root, query_max, q) }}
 
 {% if hits is not none %}
 <h2 class="dz-eyebrow">Wyniki · <span class="dz-num">{{ hits|length }}</span></h2>

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_flags.html" import flag_forms %}
+{% from "_flags.html" import flag_forms, kids_chip %}
 {% from "_szacunek.html" import kcal_note, chips %}
 {% block content %}
 {% set fam = r.familiarity %}
@@ -10,7 +10,7 @@
     {{ flag_forms(r, '../', qs, true) }}
   </div>
   <p class="dz-item-meta">{{ source_labels.get(r.source, r.source) }}{% if r.meal_category %} · {{ meal_labels.get(r.meal_category, r.meal_category) }}{% endif %}{% if r.minutes %} · <span class="dz-num">{{ r.minutes }}</span> min{% endif %}{% if r.servings %} · <span class="dz-num">{{ '%g'|format(r.servings) }}</span> porcji{% endif %}</p>
-  {% if r.is_kids %}<p><span class="dz-chip dz-chip--plain">dla dzieci</span></p>{% endif %}
+  {{ kids_chip(r) }}
   {% if r.kcal_source == 'estimate' and r.kcal is not none %}
   <div class="dz-macro" aria-hidden="true">
     <i class="p" style="flex:{{ (r.protein or 0) * 4 + 0.01 }}"></i><i class="c" style="flex:{{ (r.carbs or 0) * 4 + 0.01 }}"></i><i class="f" style="flex:{{ (r.fat or 0) * 9 + 0.01 }}"></i>

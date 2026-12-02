@@ -100,12 +100,22 @@ def _used_today(store: Store, source: str, today: date) -> int:
     return int(count) if day == today.isoformat() and count.isdigit() else 0
 
 
-def skip_active(value: str | None, today: date) -> bool:
+def _skip_active(value: str | None, today: date) -> bool:
     """Wpis ``crawl_skip`` (``<data ISO>[ powód]``) obowiązuje przez ``SKIP_TTL_DAYS`` dni."""
     since = parse_iso_date((value or "").split(" ", 1)[0])
     if since is None:
         return False
     return (today - since).days < SKIP_TTL_DAYS
+
+
+def skipped_urls(store: Store, source_name: str, today: date | None) -> set[str]:
+    """Adresy z ``crawl_skip`` źródła: obowiązujące w dniu ``today``; ``None`` = także wygasłe."""
+    prefix = f"crawl_skip:{source_name}:"
+    return {
+        key.removeprefix(prefix)
+        for key, value in store.meta_items(prefix).items()
+        if today is None or _skip_active(value, today)
+    }
 
 
 def _record_counts(store: Store, name: str, errors: int, skipped: int) -> None:
@@ -147,16 +157,12 @@ def crawl(
 
     known = store.recipe_source_ids(name)
     skip_prefix = f"crawl_skip:{name}:"
-    skipped_urls = {
-        key[len(skip_prefix) :]
-        for key in store.meta_keys(skip_prefix)
-        if skip_active(store.get_meta(key), today)
-    }
+    skip = skipped_urls(store, name, today)
     used = _used_today(store, name, today)
     added = skipped = errors = already = rate_limited = 0
     limit_reached = False
     for url in urls:
-        if url in known or url in skipped_urls:
+        if url in known or url in skip:
             already += 1
             continue
         cached = source.prefetched(url)  # strona z kanału: bez zapytania, poza dziennym limitem

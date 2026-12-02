@@ -1,0 +1,7 @@
+{% macro search_form(root, query_max, q='') %}
+<form class="dz-card dz-filters" method="get" action="{{ root }}katalog/cookidoo" aria-label="Wyszukiwanie w Cookidoo">
+  <label>Fraza
+    <input type="search" name="q" value="{{ q }}" maxlength="{{ query_max }}" required></label>
+  <button class="dz-btn" type="submit">Szukaj w Cookidoo</button>
+</form>
+{% endmacro %}

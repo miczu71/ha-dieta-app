@@ -543,10 +543,26 @@ def test_targeted_reads_next_level_only_when_level_is_known(store: Store) -> Non
     assert [(q, p) for q, p, _ in client.searched] == [
         ("składnik a", 0),
         ("składnik b", 0),
-        ("składnik a", 1),
-        ("składnik b", 1),
+        ("składnik a", 1),  # „składnik b” dał pustą stronę, nie jest pytany dalej
     ]
     assert store.get_meta(CURSOR) == "0"  # celowane nie mają kursora i nie ruszają kursora kategorii
+
+
+def test_targeted_drops_empty_ingredient_but_retries_after_error(store: Store) -> None:
+    _bought(store, "składnik a", "składnik b", "składnik c")
+    _known(store, "r30")
+    client = FakeClient(
+        queries={("składnik c", 0): ["r30"], ("składnik c", 1): ["r31"]},
+        errors={"query:składnik b": CookidooError("Cookidoo: błąd")},
+    )
+    assert _targeted(store, client) == ["r31"]
+    assert [(q, p) for q, p, _ in client.searched] == [
+        ("składnik a", 0),  # pusto bez błędu: odpada
+        ("składnik b", 0),  # błąd: zostaje
+        ("składnik c", 0),
+        ("składnik b", 1),
+        ("składnik c", 1),
+    ]
 
 
 def test_targeted_reads_at_most_max_levels(store: Store) -> None:

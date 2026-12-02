@@ -27,6 +27,7 @@ PERSON_IDS = (1, 2)
 ING_PREFIX = "ing:"  # kod mapowania składnika przepisu (bez zakupu)
 CatalogStatus = Literal["rule", "ai", "pending", "approved", "excluded"]
 MappingStatus = Literal["rule", "seed", "ai", "pending", "approved", "excluded"]
+PRICED_MAPPING_STATUSES: tuple[MappingStatus, ...] = ("rule", "seed", "ai", "approved")  # liczące się
 MetaStatus = Literal["rule", "ai", "pending", "approved"]
 RecipeFlag = Literal["liked", "dismissed"]
 EstStatus = Literal["auto", "pending", "approved"]
@@ -1418,7 +1419,7 @@ class Store:
         ingredient_of = {
             m.code: m.ingredient
             for m in self.mappings()
-            if m.ingredient and m.status not in ("excluded", "pending")
+            if m.ingredient and m.status in PRICED_MAPPING_STATUSES
         }
         counts: dict[str, int] = {}
         for purchase in self.purchases():
@@ -1600,10 +1601,16 @@ class Store:
 
     def meta_keys(self, prefix: str) -> set[str]:
         """Wszystkie klucze ``meta`` zaczynające się od ``prefix`` (jedno zapytanie)."""
+        return set(self.meta_items(prefix))
+
+    def meta_items(self, prefix: str) -> dict[str, str]:
+        """Pary klucz → wartość ``meta`` o kluczach zaczynających się od ``prefix`` (jedno zapytanie)."""
         pattern = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         with closing(self._connect()) as conn:
-            rows = conn.execute("SELECT key FROM meta WHERE key LIKE ? ESCAPE '\\'", (pattern,)).fetchall()
-        return {row[0] for row in rows}
+            rows = conn.execute(
+                "SELECT key, value FROM meta WHERE key LIKE ? ESCAPE '\\'", (pattern,)
+            ).fetchall()
+        return {str(key): str(value) for key, value in rows}
 
     def recipe_flags(self, recipe_id: int) -> tuple[bool, bool] | None:
         """(liked, dismissed) przepisu albo None, gdy przepis nie istnieje."""
@@ -1722,13 +1729,7 @@ class Store:
 
     def recipe_ingredient_names(self, recipe_id: int) -> list[tuple[str, str | None]]:
         """(tekst składnika, nazwa ze słownika albo None) w kolejności przepisu."""
-        with closing(self._connect()) as conn:
-            rows = conn.execute(
-                "SELECT ri.text, i.name FROM recipe_ingredient ri "
-                "LEFT JOIN ingredient i ON i.id = ri.ingredient_id WHERE ri.recipe_id = ? ORDER BY ri.pos",
-                (recipe_id,),
-            ).fetchall()
-        return [(text, name) for text, name in rows]
+        return self.recipe_ingredient_names_many([recipe_id])[recipe_id]
 
     def recipe_ingredient_names_many(
         self, recipe_ids: Iterable[int]
@@ -1752,10 +1753,11 @@ class Store:
         params: tuple[object, ...],
         stats: Mapping[str, IngredientStat],
         basics: frozenset[str],
-        recipe_id: int | None = None,
+        recipe_ids: Sequence[int] | None = None,
     ) -> list[RecipeRow]:
-        ing_where = "" if recipe_id is None else "WHERE ri.recipe_id = ? "
-        ing_params = () if recipe_id is None else (recipe_id,)
+        """``recipe_ids`` zawęża odczyt składników do przepisów, które wybiera ``where``."""
+        ing_where = "" if recipe_ids is None else "WHERE ri.recipe_id IN (SELECT value FROM json_each(?)) "
+        ing_params = () if recipe_ids is None else (json.dumps(list(recipe_ids)),)
         with closing(self._connect()) as conn:
             rows = conn.execute(
                 f"SELECT {_RECIPE_COLUMNS} FROM recipe r LEFT JOIN recipe_flag f ON f.recipe_id = r.id "
@@ -1809,8 +1811,18 @@ class Store:
     def recipe(
         self, recipe_id: int, stats: Mapping[str, IngredientStat], basics: frozenset[str]
     ) -> RecipeRow | None:
-        rows = self._recipe_rows("WHERE r.id = ?", (recipe_id,), stats, basics, recipe_id)
+        rows = self.recipes_by_ids((recipe_id,), stats, basics)
         return rows[0] if rows else None
+
+    def recipes_by_ids(
+        self, recipe_ids: Iterable[int], stats: Mapping[str, IngredientStat], basics: frozenset[str]
+    ) -> list[RecipeRow]:
+        """Przepisy o podanych id jednym odczytem, w kolejności ``recipe_ids``; brakujące pominięte."""
+        ids = list(recipe_ids)
+        where = "WHERE r.id IN (SELECT value FROM json_each(?))"
+        rows = self._recipe_rows(where, (json.dumps(ids),), stats, basics, ids)
+        by_id = {r.id: r for r in rows}
+        return [by_id[rid] for rid in ids if rid in by_id]
 
     def recipes(
         self,

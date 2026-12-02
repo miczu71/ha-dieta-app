@@ -174,19 +174,16 @@ def _candidate(r: RecipeRow, main_ingredient: str | None, home_ratio: float) -> 
 
 
 def _home_ratio_fn(
-    store: Store, settings: Settings, stat_map: Mapping[str, IngredientStat], recipe_ids: Iterable[int] = ()
+    store: Store, stat_map: Mapping[str, IngredientStat], lines: Mapping[int, Sequence[RecipeLine]]
 ) -> Callable[[int], float]:
-    """Udział „w domu” liczony tylko w trybie „taniej” (planner czyta go wyłącznie wtedy)."""
-    if not settings.cheaper_mode:
-        return lambda _rid: 0.0
+    """Udział „w domu” dla przepisów z ``lines`` (tylko tryb „taniej”: planner czyta go wyłącznie wtedy)."""
     ctx = build_context(store)
     home = frozenset(n for n, s in stat_map.items() if s.at_home)
-    loaded = store.recipe_lines_many(recipe_ids)
+    return lambda rid: _home_ratio(lines[rid], ctx, home)
 
-    def ratio(rid: int) -> float:
-        return _home_ratio(loaded[rid] if rid in loaded else store.recipe_lines(rid), ctx, home)
 
-    return ratio
+def _no_home_ratio(_rid: int) -> float:
+    return 0.0
 
 
 def _stat_map(store: Store, settings: Settings) -> dict[str, IngredientStat]:
@@ -198,25 +195,23 @@ def _pool(
 ) -> Pool:
     """Kandydaci z wierszy przepisów (w ich kolejności); składniki czytane wsadowo dla całej puli."""
     ids = [r.id for r in rows]
-    names = store.recipe_ingredient_names_many(ids)
-    home_of = _home_ratio_fn(store, settings, stat_map, ids)
+    if settings.cheaper_mode:  # udział „w domu” czyta całe linie: nazwy z tego samego odczytu
+        lines = store.recipe_lines_many(ids)
+        names = {rid: [(ln.text, ln.ingredient_name) for ln in got] for rid, got in lines.items()}
+        home_of = _home_ratio_fn(store, stat_map, lines)
+    else:
+        names = store.recipe_ingredient_names_many(ids)
+        home_of = _no_home_ratio
     return Pool(
         [_candidate(r, _main_ingredient(names[r.id]), home_of(r.id)) for r in rows],
         frozenset(r.id for r in rows if r.kcal_source == "estimate"),
     )
 
 
-def _recipe_rows(
-    store: Store, stat_map: Mapping[str, IngredientStat], recipe_ids: Iterable[int]
-) -> list[RecipeRow]:
-    rows = (store.recipe(rid, stat_map, DEFAULT_BASICS) for rid in recipe_ids)
-    return [row for row in rows if row is not None]
-
-
 def _pool_for(store: Store, settings: Settings, recipe_ids: Iterable[int]) -> Pool:
     """Pula tylko z podanych przepisów (także odrzuconych), bez ładowania całego katalogu."""
     stat_map = _stat_map(store, settings)
-    return _pool(store, settings, stat_map, _recipe_rows(store, stat_map, set(recipe_ids)))
+    return _pool(store, settings, stat_map, store.recipes_by_ids(set(recipe_ids), stat_map, DEFAULT_BASICS))
 
 
 def candidates_for(
@@ -236,7 +231,7 @@ def build_pool(store: Store, settings: Settings, extra_ids: Iterable[int] = ()) 
         if r.meal_category in CATEGORY_SLOTS and _kcal_ok(r) and not (r.is_kids and not r.liked)
     ]
     known = {r.id for r in rows}
-    rows += _recipe_rows(store, stat_map, sorted(set(extra_ids) - known))
+    rows += store.recipes_by_ids(sorted(set(extra_ids) - known), stat_map, DEFAULT_BASICS)
     return _pool(store, settings, stat_map, rows)
 
 

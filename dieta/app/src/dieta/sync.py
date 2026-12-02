@@ -25,7 +25,7 @@ from dieta.estimate import load_nutrition_seed
 from dieta.pricing import receipt_to_frisco_factor
 from dieta.profile import IngredientStat, build_stats
 from dieta.settings import Settings
-from dieta.store import MappingStatus, Store
+from dieta.store import PRICED_MAPPING_STATUSES, MappingStatus, Store
 from dieta.zakupy_client import (
     CatalogItem,
     Purchase,
@@ -234,7 +234,7 @@ def stats(store: Store, settings: Settings, today: date) -> list[IngredientStat]
     def build() -> list[IngredientStat]:
         mapping: dict[str, tuple[str, Durability | None]] = {}
         for row in store.mappings():
-            if row.status in ("rule", "seed", "ai", "approved") and row.ingredient is not None:
+            if row.status in PRICED_MAPPING_STATUSES and row.ingredient is not None:
                 mapping[row.code] = (row.ingredient, row.durability)
         return build_stats(store.purchases(), mapping, today, settings.shelf_days)
 
@@ -257,7 +257,7 @@ def map_recipe_ingredients(store: Store, ask: AskFn | None) -> int:
         code = f"ing:{name}"
         row = existing.get(code)
         if row is not None:
-            if row.ingredient is not None and row.status in ("rule", "seed", "ai", "approved"):
+            if row.ingredient is not None and row.status in PRICED_MAPPING_STATUSES:
                 store.link_recipe_ingredient(raw, row.ingredient, row.durability)
                 linked += 1
             continue

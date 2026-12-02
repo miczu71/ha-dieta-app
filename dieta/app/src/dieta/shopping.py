@@ -30,12 +30,11 @@ from dieta.estimate import (
 from dieta.match import DEFAULT_BASICS
 from dieta.pricing import Factor, IngredientPrice, cascade_prices, frisco_prices
 from dieta.settings import Settings
-from dieta.store import PlanMeal, PlanSession, RecipeLine, Store
+from dieta.store import PRICED_MAPPING_STATUSES, PlanMeal, PlanSession, RecipeLine, Store
 from dieta.sync import stats
 
 Notice = Literal["ok", "no_plan", "not_approved", "past_week", "no_prices"]
 WEEK_DAYS = 7
-PRICED_MAPPING_STATUSES = ("rule", "seed", "ai", "approved")
 CATALOG_PRICED_STATUSES = ("rule", "ai", "approved")
 
 

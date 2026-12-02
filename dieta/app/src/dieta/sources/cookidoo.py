@@ -16,7 +16,7 @@ from functools import partial
 from itertools import zip_longest
 from typing import Any, Protocol
 
-from dieta.catalog import skip_active
+from dieta.catalog import skipped_urls
 from dieta.fetcher import FetchError
 from dieta.sources.base import Fetch, RawIngredient, Recipe, SourceAbort
 from dieta.sources.jsonld import split_amount_unit
@@ -156,11 +156,13 @@ class CookidooSource:
 
         custom = self._valid(attempt(lambda: self._client.custom_recipe_ids(errors.append)))
         managed = self._valid(attempt(lambda: self._client.managed_recipe_ids(errors.append)))
-        search = self._search(attempt, errors)
+        stored = self._store.recipe_source_ids(self.name)
+        # wyszukiwanie liczy wszystkie ``crawl_skip``; wygasłe crawl pobierze ponownie, więc nie są „znane”
+        search = self._search(attempt, errors, stored | skipped_urls(self._store, self.name, None))
         rest = list(dict.fromkeys(_interleave(managed, search)))
-        known = self._known_urls(active_only=True)
+        known = stored | skipped_urls(self._store, self.name, self._today)
         taken = known | {URL_PREFIX + rid for rid in custom}
-        targeted = self._targeted(attempt, taken)
+        targeted = self._targeted(attempt, errors, taken)
         if targeted:
             fresh = [rid for rid in rest if URL_PREFIX + rid not in taken]
             rest = [*_interleave(targeted, fresh), *(rid for rid in rest if URL_PREFIX + rid in known)]
@@ -237,27 +239,18 @@ class CookidooSource:
         )
 
     def _valid(self, ids: list[str]) -> list[str]:
-        return [i for i in ids if _ID_RE.fullmatch(i)]
-
-    def _known_urls(self, *, active_only: bool = False) -> set[str]:
-        """Adresy przepisów już w bazie albo pomijanych (``crawl_skip``).
-
-        ``active_only`` pomija wygasłe wpisy ``crawl_skip``, które crawl pobierze ponownie.
-        """
-        prefix = f"crawl_skip:{self.name}:"
-        skipped = {
-            key.removeprefix(prefix)
-            for key in self._store.meta_keys(prefix)
-            if not active_only or skip_active(self._store.get_meta(key), self._today)
-        }
-        return self._store.recipe_source_ids(self.name) | skipped
+        return [i for i in ids if is_recipe_id(i)]
 
     def _targeted(
-        self, attempt: Callable[[Callable[[], list[str]]], list[str]], taken: set[str]
+        self,
+        attempt: Callable[[Callable[[], list[str]]], list[str]],
+        errors: list[CookidooError],
+        taken: set[str],
     ) -> list[str]:
         """Przepisy spoza ``taken`` dla często kupowanych składników, przeplatane po składnikach.
 
-        Bez kursora: od strony 0, następna tylko gdy cała poprzednia nie dała nic nowego.
+        Bez kursora: od strony 0, następna tylko gdy cała poprzednia nie dała nic nowego. Składnik z pustą
+        stroną (bez błędu) nie jest pytany o następne.
         """
         names = self._store.top_ingredients(today=self._today)
         if not names:
@@ -267,7 +260,14 @@ class CookidooSource:
             return [hit.id for hit in self._client.search(query, page, ratings=TARGET_RATINGS)]
 
         for page in range(MAX_LEVELS):
-            per_name = [attempt(partial(hit_ids, name, page)) for name in names]
+            per_name: list[list[str]] = []
+            more: list[str] = []  # składniki warte pytania o następną stronę
+            for name in names:
+                before = len(errors)
+                per_name.append(attempt(partial(hit_ids, name, page)))
+                if per_name[-1] or len(errors) > before:
+                    more.append(name)
+            names = more
             if not any(per_name):
                 break
             level = dict.fromkeys(self._valid(_interleave(*per_name)))
@@ -277,7 +277,10 @@ class CookidooSource:
         return []
 
     def _search(
-        self, attempt: Callable[[Callable[[], list[str]]], list[str]], errors: list[CookidooError]
+        self,
+        attempt: Callable[[Callable[[], list[str]]], list[str]],
+        errors: list[CookidooError],
+        known: set[str],
     ) -> list[str]:
         """Strony wyszukiwania od kursora; kursor mija tylko stronę, której wszystkie id są już znane.
 
@@ -285,7 +288,6 @@ class CookidooSource:
         """
         raw = self._store.get_meta(CURSOR_KEY) or ""
         page = int(raw) if raw.isdigit() else 0
-        known = self._known_urls()
         found: list[str] = []
         for _ in range(MAX_LEVELS):
             before = len(errors)  # błędy kolekcji nie wstrzymują wyszukiwania

@@ -8,7 +8,7 @@ Do bazy nic nie trafia przed ``save``.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import astuple, dataclass, replace
 from datetime import date
 from typing import Literal
@@ -541,16 +541,15 @@ def save_template(store: Store, name: str, slot: str, previews: Sequence[Preview
     return None
 
 
+def _auto_title(names: Iterable[str]) -> str:
+    return ", ".join(names)[:MAX_NAME_CHARS]
+
+
 def _kept_title(store: Store, day: date, person_id: int, slot: str, snack_id: int | None) -> str | None:
     """Tytuł edytowanego wpisu, gdy różni się od automatycznego (np. nazwa szablonu); inaczej None."""
-    if slot == SNACK:
-        if snack_id is None:
-            return None
-        snack = next((s for s in store.snacks(day, day) if s.id == snack_id), None)
-        items = store.snack_items(snack_id)
-        current = None if snack is None else snack.title
-    else:
-        meal = next(
+    entry: SnackEntry | MealLogEntry | None = None
+    if slot != SNACK:
+        entry = next(
             (
                 e
                 for e in store.meal_log(day, day)
@@ -558,12 +557,17 @@ def _kept_title(store: Store, day: date, person_id: int, slot: str, snack_id: in
             ),
             None,
         )
-        items = store.meal_log_items(day, person_id, slot) if meal is not None else []
-        current = None if meal is None else meal.title
-    if current is None or not items:
+    elif snack_id is not None:
+        entry = next((s for s in store.snacks(day, day) if s.id == snack_id), None)
+    if entry is None:
         return None
-    auto = ", ".join(i.name for i in items)[:MAX_NAME_CHARS]
-    return current if current != auto else None
+    if slot == SNACK and snack_id is not None:
+        items = store.snack_items(snack_id)
+    else:
+        items = store.meal_log_items(day, person_id, slot)
+    if not items or entry.title == _auto_title(i.name for i in items):
+        return None
+    return entry.title
 
 
 def save(
@@ -598,7 +602,7 @@ def save(
 
     if not title:
         title = _kept_title(store, day, person_id, slot, snack_id)
-    title = title or ", ".join(p.name for p in previews)[:MAX_NAME_CHARS]
+    title = title or _auto_title(p.name for p in previews)
     meals: list[tuple[MealLogEntry, list[EntryItem]]] = []
     snacks: list[tuple[SnackEntry, list[EntryItem]]] = []
     for pid, factor, own_id in people:

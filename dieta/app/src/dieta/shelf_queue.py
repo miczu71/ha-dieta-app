@@ -13,8 +13,8 @@ from datetime import date, timedelta
 
 from dieta.dates import parse_iso_date
 from dieta.settings import Settings
-from dieta.shopping import CATALOG_PRICED_STATUSES, PRICED_MAPPING_STATUSES, _all_masses, build_context
-from dieta.store import Store
+from dieta.shopping import CATALOG_PRICED_STATUSES, _all_masses, build_context
+from dieta.store import PRICED_MAPPING_STATUSES, Store
 from dieta.sync import MISSING_CONFIG
 from dieta.zakupy_client import ShelfRequestResult, ZakupyError, post_shelf_request
 

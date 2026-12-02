@@ -258,15 +258,13 @@ def test_plan_cost_and_list_call_cascade_once_per_request(tmp_path: Path, monkey
 
 
 def test_cheaper_mode_plan_still_builds_with_cascade(tmp_path: Path) -> None:
-    from dataclasses import replace
-
     from dieta import plan_service
 
     store, settings, _ = _setup(tmp_path)
     ctx = plan_service.build_context(store)
     assert ctx.prices["kurczak"].source in ("receipt", "receipt_old")
     stat_map = {s.ingredient: s for s in plan_service.stats(store, settings, TODAY)}
-    ratio = plan_service._home_ratio_fn(store, replace(settings, cheaper_mode=True), stat_map)
+    ratio = plan_service._home_ratio_fn(store, stat_map, store.recipe_lines_many([1]))
     assert 0.0 <= ratio(1) <= 1.0
 
 

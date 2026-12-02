@@ -290,23 +290,10 @@ def make_catalog_router(
         return back("dodano")
 
     @router.get("/katalog/{recipe_id}")
-    def detail(
-        request: Request,
-        recipe_id: int,
-        prog: str = "",
-        kat: str = "",
-        zrodlo: str = "",
-        polubione: str = "",
-        odrzucone: str = "",
-        kcal: str = "",
-        strona: str = "",
-    ) -> Response:
+    def detail(request: Request, recipe_id: int) -> Response:
         by_name = stat_map()
         # powrót do listy z tymi samymi filtrami i stroną; bez parametrów zwykły „Katalog”
-        back = ""
-        if any((prog, kat, zrodlo, polubione, odrzucone, kcal, strona)):
-            f = filters(prog, kat, zrodlo, polubione, odrzucone, kcal)
-            back = query(f) + (f"&strona={_page_no(strona)}" if strona else "")
+        back = _safe_qs(request.url.query) if request.url.query else ""
         row = store.recipe(recipe_id, by_name, DEFAULT_BASICS)
         if row is None:
             raise HTTPException(404)
