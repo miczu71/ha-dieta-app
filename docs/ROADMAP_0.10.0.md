@@ -92,3 +92,7 @@ Sonda E14a tylko odczyt.
 
 ## Stan
 - 2026-12-02: plan zatwierdzony; start E15.
+- 2026-12-02: **E14a ZROBIONE** (`~/dev/dieta-spike/scripts/cookidoo_search_probe.py`, tylko odczyt): `ingredients`
+  NO-GO (dokładne formy: „kurczak”, „brokuły”, para składników → 0; „brokuł” → 3). `query` GO (także nazwy
+  wielowyrazowe), `ratings="4,5"` działa (`ratings="1"` → 0), `total_time` i `page` działają; `total` w odpowiedzi
+  równa się rozmiarowi strony (nie liczba wszystkich). E14c: `query=<składnik>`, `ratings="4,5"`.
