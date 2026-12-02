@@ -130,3 +130,10 @@ Odłączenie konta w UI wyłącza wpływ na TDEE bez wydania.
   4. `web/app.py:137`: przy TDEE z Garmina propozycja kcal wraca codziennie — ukrywać przy różnicy < 50 kcal.
   5. `activity_day_count` liczy też dni bez danych — liczyć `wellness=1 AND total_kcal>0`.
   6. `garmin.py:108`: `IncompleteRead` przy czytaniu ciała błędu → 500; łapać `http.client.HTTPException`.
+- 2026-12-02: **E13h ZROBIONE** (`189e60f`, plan `docs/PLAN_E13h.md`): wszystkie 6 ustaleń poprawione; verifier APPROVE.
+  Sonda na żywym API: zamknięty dzień ma `endTimestampLocal` = następny dzień 00:00.
+- 2026-12-02: **0.9.0 WYDANE** (`1d33cf1`, tag `v0.9.0`), zainstalowane na HA. 1299 testów, ruff i mypy czyste;
+  pubguard 0 flag. Na żywo (390 px, ingress): wersja 0.9.0, „Konto Garmin” na obu kartach profilu, bez przewijania
+  w poziomie, „Dziś” i „Bilans” bez konta bez zmian, konsola bez błędów.
+- **Otwarte (czeka na osobę 1):** wklejenie klucza w profilu → weryfikacja z sekcji „Weryfikacja” (liczba dni,
+  „TDEE: Garmin”, „Spalone wg Garmina” na „Dziś”, kolumna w „Bilansie”, dzisiejsza wartość rośnie po synchronizacji).
