@@ -113,4 +113,8 @@ Sonda E14a tylko odczyt.
 - 2026-12-02: **E12c ZROBIONE** (`dc5ce36`): `is_kids`/`RecipeRow.is_kids`, `build_pool` pomija bez serca, chip
   „dla dzieci” w Katalogu i szczegółach; verifier APPROVE, 1345 testów, ruff i mypy czyste. Niewypchnięte.
   Do raportu wydania: przepis BLW już obecny w planie sprzed 0.10.0 zostaje w puli przez `extra_ids` (zamierzone).
-- Następne: E10-fix → E14b → E14c → wydanie 0.10.0.
+- 2026-12-02: **E10-fix ZROBIONE** (`52f9bad`): wszystkie punkty E10-fix; verifier APPROVE, 1355 testów, ruff i mypy
+  czyste. Niewypchnięte. Do raportu wydania: lista nazw pominiętych z opisu bywa krótsza niż licznik (pozycje bez
+  nazwy); `.dz-form--one` daje jedną kolumnę także na desktopie; brak testu „zmienione kcal, waga sztuki nietknięta”;
+  CSS 390 px do zrzutu na żywo.
+- Następne: E14b → E14c → wydanie 0.10.0.
