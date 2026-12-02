@@ -35,6 +35,8 @@ MIN_INTERVAL_S = 1.0
 TIMEOUT_S = 30
 MAX_FAILURES = 3  # tyle kolejnych nieudanych zapytań przerywa przebieg
 MAX_COLLECTION_PAGES = 10
+# złe hasło: komunikat biblioteki 0.18.4 albo (sonda C0) przekierowanie poza host logowania
+CREDENTIAL_MARKERS = ("invalid credentials", "redirected off the authentication host")
 
 log = logging.getLogger(__name__)
 
@@ -64,6 +66,12 @@ def _load_token(raw: str | None) -> CookidooAuthData | None:
         )
     except (ValueError, KeyError, TypeError):
         return None
+
+
+def _credentials_rejected(exc: Exception) -> bool:
+    """Biblioteka rzuca ten sam typ dla złego hasła i każdego statusu != 200; komunikatu nie pokazujemy."""
+    text = str(exc)
+    return isinstance(exc, CookidooAuthException) and any(m in text for m in CREDENTIAL_MARKERS)
 
 
 def _chapter_ids(collections: Iterable[Any]) -> list[str]:
@@ -169,9 +177,11 @@ class CookidooClient:
 
         self._call("usunięcie z kalendarza", op)
 
-    def item_ids(self) -> set[str]:
-        async def op(api: Any) -> set[str]:
-            return {str(i.id) for i in await api.get_additional_items()}
+    def items(self) -> dict[str, str]:
+        """Dodatkowe pozycje listy: id → nazwa."""
+
+        async def op(api: Any) -> dict[str, str]:
+            return {str(i.id): str(i.name) for i in await api.get_additional_items()}
 
         return self._call("odczyt listy zakupów", op)
 
@@ -193,7 +203,10 @@ class CookidooClient:
             return int(pages)
 
         found: list[str] = []
-        for page in range(min(self._call(action, count_pages), MAX_COLLECTION_PAGES)):
+        pages = self._call(action, count_pages)
+        if pages > MAX_COLLECTION_PAGES:
+            log.warning("Cookidoo: %s — stron %d, czytamy tylko %d", action, pages, MAX_COLLECTION_PAGES)
+        for page in range(min(pages, MAX_COLLECTION_PAGES)):
 
             async def one_page(api: Any, number: int = page) -> list[str]:
                 return _chapter_ids(await getattr(api, get)(number))
@@ -215,7 +228,6 @@ class CookidooClient:
             raise type(self._aborted)(str(self._aborted))
         try:
             result = self._attempt(op)
-            self._mark_ok()
         except CookidooAbort:
             raise
         except Exception as exc:
@@ -227,6 +239,10 @@ class CookidooClient:
                 ) from None
             raise CookidooError(f"Cookidoo: {action} — nieudane zapytanie ({kind})") from None
         self._failures = 0
+        try:  # poza ``try`` zapytania: udany zapis w Cookidoo nie może wyglądać na błąd
+            self._mark_ok()
+        except Exception as exc:
+            log.warning("Cookidoo: nie udało się zapisać stanu konta (%s)", type(exc).__name__)
         return result
 
     def _attempt[T](self, op: Callable[[Any], Awaitable[T]]) -> T:
@@ -277,6 +293,12 @@ class CookidooClient:
         try:
             self._run(lambda api: api.login())
         except (CookidooAuthException, CookidooParseException) as exc:
+            if not _credentials_rejected(exc):  # np. 503/429: token zostaje, dnia nie blokujemy
+                raise self._abort(
+                    CookidooAbort(
+                        f"Cookidoo: logowanie chwilowo niemożliwe ({type(exc).__name__}), spróbuj później"
+                    )
+                ) from None
             reason = (
                 f"Cookidoo: logowanie nieudane ({type(exc).__name__}), "
                 "kolejna próba jutro albo po zmianie opcji"
@@ -284,6 +306,7 @@ class CookidooClient:
             self._store.save_cookidoo_account(
                 CookidooAccount(self._email, None, "auth_error", reason, self._today.isoformat())
             )
+            log.warning("%s", reason)
             raise self._abort(CookidooLoginBlocked(reason)) from None
         self._ready = True
 

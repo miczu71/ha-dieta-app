@@ -83,6 +83,8 @@
 <p class="dz-sub" role="status">Ten plan nie jest jeszcze w Cookidoo.</p>
 {% elif cookidoo.state == 'stale' %}
 <p class="dz-sub" role="status">W Cookidoo została poprzednia wersja planu. Zatwierdź, żeby ją zaktualizować.</p>
+{% elif cookidoo.state == 'empty' %}
+<p class="dz-sub" role="status">Nie było nic nowego do wysłania do Cookidoo.</p>
 {% else %}
 <p class="dz-ok" role="status">Plan jest w Cookidoo.</p>
 {% endif %}

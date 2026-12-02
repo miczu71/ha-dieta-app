@@ -1,7 +1,9 @@
 """Zapis planu do Cookidoo (``dieta.cookidoo_push``): tylko nasze pozycje, bez dubli, bez sieci."""
 
 import logging
+import threading
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -15,6 +17,7 @@ from dieta.store import NewPlanMeal, NewPlanSession, RecipeMeta, Store
 
 WEEK = date(2026, 11, 30)  # poniedziałek
 TODAY = date(2026, 12, 2)  # środa
+EMAIL = "osoba@example.org"
 MON, THU, FRI, SAT = (WEEK + timedelta(days=n) for n in (0, 3, 4, 5))
 
 
@@ -23,7 +26,8 @@ class FakeCloud:
 
     def __init__(self) -> None:
         self.calendar: dict[date, set[str]] = {}
-        self.items: dict[str, str] = {}
+        self.stored: dict[str, str] = {}
+        self.lost: set[str] = set()  # operacje, które się udają, a potem rzucają
         self.calls: list[str] = []
         self.opened = 0
         self.closed = 0
@@ -46,6 +50,11 @@ class FakeCloud:
         if self.fail.get(name) == self.calls.count(name):
             raise self.error
 
+    def _lose(self, name: str) -> None:
+        if name in self.lost:
+            self.lost.discard(name)
+            raise self.error
+
     def calendar_week(self, day: date) -> dict[date, set[str]]:
         self._op("calendar_week")
         return {d: set(ids) for d, ids in self.calendar.items() if ids}
@@ -53,28 +62,30 @@ class FakeCloud:
     def calendar_add(self, day: date, recipe_ids: list[str]) -> None:
         self._op("calendar_add")
         self.calendar.setdefault(day, set()).update(recipe_ids)
+        self._lose("calendar_add")
 
     def calendar_remove(self, day: date, recipe_id: str) -> None:
         self._op("calendar_remove")
         self.calendar[day].remove(recipe_id)
 
-    def item_ids(self) -> set[str]:
-        self._op("item_ids")
-        return set(self.items)
+    def items(self) -> dict[str, str]:
+        self._op("items")
+        return dict(self.stored)
 
     def add_items(self, names: list[str]) -> list[str]:
         self._op("add_items")
         added = []
         for name in names:
             self._next += 1
-            self.items[f"i{self._next}"] = name
+            self.stored[f"i{self._next}"] = name
             added.append(f"i{self._next}")
+        self._lose("add_items")
         return added
 
     def remove_items(self, ids: list[str]) -> None:
         self._op("remove_items")
         for item in ids:
-            del self.items[item]
+            del self.stored[item]
 
 
 def _settings(tmp_path: Path, *, login: bool = True) -> Settings:
@@ -82,7 +93,7 @@ def _settings(tmp_path: Path, *, login: bool = True) -> Settings:
         data_dir=tmp_path,
         log_level="info",
         dev=True,
-        cookidoo_email="osoba@example.org" if login else "",
+        cookidoo_email=EMAIL if login else "",
         cookidoo_password="haslo-testowe" if login else "",
     )
 
@@ -145,8 +156,8 @@ def test_approved_plan_goes_to_calendar_and_items(tmp_path: Path) -> None:
     _standard(store)
     pusher.sync(WEEK, push=True)
     assert cloud.calendar == {THU: {"r2"}}
-    assert list(cloud.items.values()) == ["Ryż — 400 g"]  # bez przeszłego poniedziałku
-    rows = store.cookidoo_pushes(WEEK)
+    assert list(cloud.stored.values()) == ["Ryż — 400 g"]  # bez przeszłego poniedziałku
+    rows = store.cookidoo_pushes(WEEK, EMAIL)
     assert [(r.kind, r.cookidoo_id, r.day) for r in rows if r.kind == "calendar"] == [
         ("calendar", "r2", THU.isoformat())
     ]
@@ -180,7 +191,7 @@ def test_item_without_quantity_is_just_the_name(tmp_path: Path) -> None:
     store.link_recipe_ingredient("kapusta", "kapusta", "fresh")
     _plan(store, [(3, rid)])
     pusher.sync(WEEK, push=True)
-    assert list(cloud.items.values()) == ["Kapusta"]
+    assert list(cloud.stored.values()) == ["Kapusta"]
 
 
 def test_second_sync_does_not_duplicate(tmp_path: Path) -> None:
@@ -189,22 +200,22 @@ def test_second_sync_does_not_duplicate(tmp_path: Path) -> None:
     pusher.sync(WEEK, push=True)
     pusher.sync(WEEK, push=True)
     assert cloud.calendar == {THU: {"r2"}}
-    assert len(cloud.items) == 1
-    assert sorted(r.kind for r in store.cookidoo_pushes(WEEK)) == ["calendar", "item"]
+    assert len(cloud.stored) == 1
+    assert sorted(r.kind for r in store.cookidoo_pushes(WEEK, EMAIL)) == ["calendar", "item"]
 
 
 def test_undo_to_draft_removes_only_ours(tmp_path: Path) -> None:
     store, cloud, pusher = _setup(tmp_path)
     plan_id = _standard(store)
-    cloud.items = {"obcy": "Mleko"}
+    cloud.stored = {"obcy": "Mleko"}
     cloud.calendar = {THU: {"r999"}}
     pusher.sync(WEEK, push=True)
     store.set_plan_status(plan_id, "draft")
     assert _state(pusher) == "stale"
     pusher.sync(WEEK, push=True)
-    assert cloud.items == {"obcy": "Mleko"}
+    assert cloud.stored == {"obcy": "Mleko"}
     assert cloud.calendar == {THU: {"r999"}}
-    assert store.cookidoo_pushes(WEEK) == []
+    assert store.cookidoo_pushes(WEEK, EMAIL) == []
     assert _state(pusher) is None
 
 
@@ -214,7 +225,7 @@ def test_users_own_entry_of_same_recipe_is_not_recorded_or_removed(tmp_path: Pat
     cloud.calendar = {THU: {"r2"}}
     pusher.sync(WEEK, push=True)
     assert "calendar_add" not in cloud.calls
-    assert [r.kind for r in store.cookidoo_pushes(WEEK)] == ["item"]
+    assert [r.kind for r in store.cookidoo_pushes(WEEK, EMAIL)] == ["item"]
     store.set_plan_status(plan_id, "draft")
     pusher.sync(WEEK, push=True)
     assert cloud.calendar == {THU: {"r2"}}
@@ -224,12 +235,12 @@ def test_entries_deleted_by_user_drop_rows_without_error(tmp_path: Path) -> None
     store, cloud, pusher = _setup(tmp_path)
     _standard(store)
     pusher.sync(WEEK, push=True)
-    cloud.items.clear()
+    cloud.stored.clear()
     cloud.calendar.clear()
     cloud.calls.clear()
     pusher.sync(WEEK, push=False)
     assert "remove_items" not in cloud.calls and "calendar_remove" not in cloud.calls
-    assert store.cookidoo_pushes(WEEK) == []
+    assert store.cookidoo_pushes(WEEK, EMAIL) == []
     assert store.get_meta(f"cookidoo_push_error:{WEEK.isoformat()}") is None
 
 
@@ -239,7 +250,7 @@ def test_failed_removal_keeps_the_row(tmp_path: Path) -> None:
     pusher.sync(WEEK, push=True)
     cloud.fail = {"remove_items": 1}
     pusher.sync(WEEK, push=False)
-    assert [r.kind for r in store.cookidoo_pushes(WEEK)] == ["item"]
+    assert [r.kind for r in store.cookidoo_pushes(WEEK, EMAIL)] == ["item"]
     assert _state(pusher) == "error"
 
 
@@ -248,14 +259,15 @@ def test_failure_midway_keeps_saved_rows_and_retry_finishes(tmp_path: Path) -> N
     _plan(store, [(3, _recipe(store, "r1")), (5, _recipe(store, "r2"))])
     cloud.fail = {"calendar_add": 2}
     pusher.sync(WEEK, push=True)
-    assert [r.cookidoo_id for r in store.cookidoo_pushes(WEEK)] == ["r1"]
+    # r2 zapisany przed wysłaniem: gdyby jednak doszedł, mamy go czym usunąć
+    assert [r.cookidoo_id for r in store.cookidoo_pushes(WEEK, EMAIL)] == ["r1", "r2"]
     assert pusher.status(WEEK) == PushStatus("error", "Cookidoo: bezpieczny komunikat")
     assert store.get_meta(f"cookidoo_push_sig:{WEEK.isoformat()}") is None
     cloud.fail = {}
     pusher.sync(WEEK, push=True)
     assert cloud.calendar == {THU: {"r1"}, SAT: {"r2"}}
-    assert len(cloud.items) == 1
-    assert sorted(r.kind for r in store.cookidoo_pushes(WEEK)) == ["calendar", "calendar", "item"]
+    assert len(cloud.stored) == 1
+    assert sorted(r.kind for r in store.cookidoo_pushes(WEEK, EMAIL)) == ["calendar", "calendar", "item"]
     assert _state(pusher) == "ok"
 
 
@@ -263,12 +275,12 @@ def test_past_days_are_left_alone(tmp_path: Path) -> None:
     store, cloud, pusher = _setup(tmp_path)
     plan_id = _standard(store)
     cloud.calendar = {MON: {"r1"}}
-    store.add_cookidoo_push(WEEK, "calendar", "r1", recipe_id="1", day=MON)
+    store.add_cookidoo_push(WEEK, "calendar", "r1", recipe_id="1", day=MON, email=EMAIL)
     store.set_plan_status(plan_id, "draft")
     assert _state(pusher) is None
     pusher.sync(WEEK, push=True)
     assert cloud.calendar == {MON: {"r1"}}
-    assert [r.day for r in store.cookidoo_pushes(WEEK)] == [MON.isoformat()]
+    assert [r.day for r in store.cookidoo_pushes(WEEK, EMAIL)] == [MON.isoformat()]
     assert cloud.opened == 0
 
 
@@ -297,16 +309,16 @@ def test_empty_shopping_list_is_not_sent(tmp_path: Path) -> None:
     _plan(store, [(3, rid)])
     pusher.sync(WEEK, push=True)
     assert cloud.calendar == {THU: {"r7"}}
-    assert "add_items" not in cloud.calls and "item_ids" not in cloud.calls
+    assert "add_items" not in cloud.calls and "items" not in cloud.calls
 
 
 def test_returned_ids_that_existed_before_are_not_recorded(tmp_path: Path) -> None:
     store, cloud, pusher = _setup(tmp_path)
     _standard(store)
-    cloud.items = {"obcy": "Ryż"}
+    cloud.stored = {"obcy": "Ryż"}
     cloud.add_items = lambda names: ["obcy"]  # type: ignore[method-assign]
     pusher.sync(WEEK, push=True)
-    assert [r.kind for r in store.cookidoo_pushes(WEEK)] == ["calendar"]
+    assert [r.kind for r in store.cookidoo_pushes(WEEK, EMAIL)] == ["calendar"]
 
 
 def test_without_login_nothing_happens(tmp_path: Path) -> None:
@@ -355,15 +367,129 @@ def test_error_has_priority_over_stale(tmp_path: Path) -> None:
     plan_id = _standard(store)
     pusher.sync(WEEK, push=True)
     store.set_plan_status(plan_id, "draft")
-    cloud.fail = {"item_ids": cloud.calls.count("item_ids") + 1}
+    cloud.fail = {"items": cloud.calls.count("items") + 1}
     pusher.sync(WEEK, push=True)
     assert _state(pusher) == "error"
 
 
 def test_has_removable_ignores_past_calendar_rows(tmp_path: Path) -> None:
     store, _, pusher = _setup(tmp_path)
-    store.add_cookidoo_push(WEEK, "calendar", "r1", recipe_id="1", day=MON)
+    store.add_cookidoo_push(WEEK, "calendar", "r1", recipe_id="1", day=MON, email=EMAIL)
     assert not pusher.has_removable(WEEK)
-    store.add_cookidoo_push(WEEK, "item", "i1")
+    store.add_cookidoo_push(WEEK, "item", "i1", email=EMAIL)
     assert pusher.has_removable(WEEK)
     assert not pusher.has_removable(WEEK + timedelta(days=7))
+
+
+# --- poprawki z przeglądu przed wydaniem ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("operation", ["add_items", "calendar_add"])
+def test_write_applied_but_call_raised_is_not_duplicated_or_orphaned(tmp_path: Path, operation: str) -> None:
+    store, cloud, pusher = _setup(tmp_path)
+    _standard(store)
+    cloud.stored = {"obcy": "Mleko"}
+    cloud.lost = {operation}
+    pusher.sync(WEEK, push=True)
+    assert _state(pusher) == "error"
+    pusher.sync(WEEK, push=True)
+    assert sorted(cloud.stored.values()) == ["Mleko", "Ryż — 400 g"]
+    assert cloud.calendar == {THU: {"r2"}}
+    pusher.sync(WEEK, push=False)
+    assert cloud.stored == {"obcy": "Mleko"}
+    assert not any(cloud.calendar.values())
+
+
+def test_lost_item_response_is_cleaned_by_undo_alone(tmp_path: Path) -> None:
+    store, cloud, pusher = _setup(tmp_path)
+    _plan(store, [(4, _recipe(store, "x", "respo"))])
+    cloud.lost = {"add_items"}
+    pusher.sync(WEEK, push=True)
+    assert pusher.has_removable(WEEK)
+    pusher.sync(WEEK, push=False)
+    assert cloud.stored == {}
+    assert not pusher.has_removable(WEEK)
+
+
+def test_other_account_entries_are_never_removed(tmp_path: Path) -> None:
+    store, cloud, pusher = _setup(tmp_path)
+    _standard(store)
+    pusher.sync(WEEK, push=True)
+    other = replace(_settings(tmp_path), cookidoo_email="inna@example.org")
+    second = FakeCloud()
+    second.calendar = {THU: {"r2"}}
+    second.stored = {"i1": "Chleb"}
+    switched = CookidooPusher(store, other, second, today=lambda: TODAY)
+    assert _state(switched) == "pending"
+    switched.sync(WEEK, push=False)
+    assert second.calendar == {THU: {"r2"}} and second.stored == {"i1": "Chleb"}
+
+
+def test_failed_calendar_removal_keeps_the_row_for_retry(tmp_path: Path) -> None:
+    store, cloud, pusher = _setup(tmp_path)
+    _standard(store)
+    pusher.sync(WEEK, push=True)
+    cloud.fail = {"calendar_remove": 1}
+    pusher.sync(WEEK, push=False)
+    assert _state(pusher) == "error"
+    assert "calendar" in [r.kind for r in store.cookidoo_pushes(WEEK, EMAIL)]
+    pusher.sync(WEEK, push=False)
+    assert not any(cloud.calendar.values()) and store.cookidoo_pushes(WEEK, EMAIL) == []
+
+
+def test_concurrent_syncs_leave_one_set_of_items(tmp_path: Path) -> None:
+    store, cloud, pusher = _setup(tmp_path)
+    _standard(store)
+    entered, release = threading.Event(), threading.Event()
+    original = cloud.add_items
+
+    def slow(names: list[str]) -> list[str]:
+        entered.set()
+        assert release.wait(5)
+        return original(names)
+
+    cloud.add_items = slow  # type: ignore[method-assign]
+    first = threading.Thread(target=pusher.sync, args=(WEEK,), kwargs={"push": True})
+    second = threading.Thread(target=pusher.sync, args=(WEEK,), kwargs={"push": True})
+    first.start()
+    assert entered.wait(5)
+    second.start()
+    second.join(0.2)
+    release.set()
+    first.join(5)
+    second.join(5)
+    assert len(cloud.stored) == 1
+
+
+def test_restart_during_resync_does_not_keep_ok(tmp_path: Path) -> None:
+    store, cloud, pusher = _setup(tmp_path)
+    _standard(store)
+    pusher.sync(WEEK, push=True)
+    cloud.error = KeyboardInterrupt()  # type: ignore[assignment]
+    cloud.fail = {"add_items": 2}
+    with pytest.raises(KeyboardInterrupt):
+        pusher.sync(WEEK, push=True)
+    assert _state(CookidooPusher(store, _settings(tmp_path), cloud, today=lambda: TODAY)) == "pending"
+
+
+def test_cooking_day_is_first_remaining_meal_of_session(tmp_path: Path) -> None:
+    store, cloud, pusher = _setup(tmp_path)
+    rid = _recipe(store, "r1")
+    # sesja od czwartku, ale posiłek czwartkowy wymieniony: gotowanie w piątek
+    store.save_plan(
+        WEEK,
+        "approved",
+        1,
+        "{}",
+        [NewPlanSession("lunch", rid, 3, 2)],
+        [NewPlanMeal(4, "lunch", 0, 1.0, 1.0)],
+    )
+    pusher.sync(WEEK, push=True)
+    assert cloud.calendar == {FRI: {"r1"}}
+
+
+def test_nothing_to_send_is_not_reported_as_sent(tmp_path: Path) -> None:
+    store, _, pusher = _setup(tmp_path)
+    _plan(store, [(0, _recipe(store, "r1"))])  # tylko przeszły dzień
+    pusher.sync(WEEK, push=True)
+    assert _state(pusher) == "empty"

@@ -66,6 +66,12 @@ class Day:
     customer_recipe_ids: list[str]
 
 
+@dataclass
+class Named:
+    id: str
+    name: str
+
+
 class Fake:
     """Fabryka i API w jednym; ``login_errors``/``query_errors`` są zużywane po kolei (None = sukces)."""
 
@@ -240,10 +246,16 @@ def test_token_of_other_email_is_ignored(store: Store) -> None:
     assert _account(store).email == "inna@example.org"
 
 
-@pytest.mark.parametrize("error", [CookidooAuthException, CookidooParseException])
-def test_failed_login_blocks_the_day(store: Store, error: type[Exception]) -> None:
+@pytest.mark.parametrize(
+    "error",
+    [
+        CookidooAuthException(f"Login failed: invalid credentials {SENTINEL}"),
+        CookidooAuthException(f"Login flow redirected off the authentication host: {SENTINEL}"),
+    ],
+)
+def test_failed_login_blocks_the_day(store: Store, error: Exception) -> None:
     fake = Fake()
-    fake.login_errors = [error(f"{SENTINEL} redirected")]
+    fake.login_errors = [error]
     with _client(store, fake) as client:
         with pytest.raises(CookidooLoginBlocked):
             client.details("r1")
@@ -490,11 +502,11 @@ def test_calendar_week_with_unreadable_day_id_is_an_error(store: Store) -> None:
 
 def test_calendar_and_item_writes(store: Store) -> None:
     fake = Fake()
-    fake.additional = [Item("a"), Item("b")]
+    fake.additional = [Named("a", "Mleko"), Named("b", "Chleb")]
     with _client(store, fake) as client:
         client.calendar_add(date(2026, 12, 3), ["r1", "r2"])
         client.calendar_remove(date(2026, 12, 3), "r1")
-        assert client.item_ids() == {"a", "b"}
+        assert client.items() == {"a": "Mleko", "b": "Chleb"}
         assert client.add_items(["Ryż", "Sól"]) == ["i0", "i1"]
         client.remove_items(["a"])
     assert fake.writes == [
@@ -511,3 +523,45 @@ def test_write_error_is_safe(store: Store) -> None:
     with _client(store, fake) as client, pytest.raises(CookidooError) as caught:
         client.add_items(["Ryż"])
     assert SENTINEL not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        CookidooAuthException("Login flow failed: could not reach login page (status 503)."),
+        CookidooAuthException("Token exchange failed (status 429)."),
+        CookidooParseException("requestId missing"),
+    ],
+)
+def test_unavailable_login_keeps_token_and_does_not_block(store: Store, error: Exception) -> None:
+    token = json.dumps({"access_token": "a", "refresh_token": "r", "expires_at": 1.0})
+    store.save_cookidoo_account(CookidooAccount(EMAIL, token, "ok", None, None))
+    fake = Fake()
+    fake.query_errors = [CookidooAuthException("Token refresh failed (status 503).")]
+    fake.login_errors = [error]
+    with _client(store, fake) as client, pytest.raises(CookidooAbort, match="chwilowo"):
+        client.details("r1")
+    account = _account(store)
+    assert (account.status, account.token_json, account.blocked_day) == ("ok", token, None)
+
+
+def test_account_state_write_failure_does_not_fail_a_successful_write(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = Fake()
+    with _client(store, fake) as client:
+        client.details("r1")
+
+        def locked(*args: object) -> None:
+            raise RuntimeError("database is locked")
+
+        monkeypatch.setattr(client, "_mark_ok", locked)
+        client.calendar_add(date(2026, 12, 3), ["r1"])
+    assert fake.writes == [("add", date(2026, 12, 3), ["r1"])]
+
+
+@pytest.mark.parametrize(("keep", "left"), [(EMAIL, True), ("inna@example.org", False), (None, False)])
+def test_forgotten_account_drops_its_token(store: Store, keep: str | None, left: bool) -> None:
+    store.save_cookidoo_account(CookidooAccount(EMAIL, "{}", "ok", None, None))
+    store.forget_cookidoo_account(keep_email=keep)
+    assert (store.cookidoo_account() is not None) is left

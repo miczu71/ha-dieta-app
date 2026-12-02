@@ -331,7 +331,7 @@ def test_approve_sends_plan_to_cookidoo(tmp_path: Path) -> None:
     sessions = store.plan_sessions(plan.id)
     assert sum(len(v) for v in cloud.calendar.values()) == len(sessions) > 0
     assert set(cloud.calendar) == {date.fromisoformat(WEEK) + timedelta(days=s.start_day) for s in sessions}
-    assert len(cloud.items) == 1
+    assert len(cloud.stored) == 1
     assert "Plan jest w Cookidoo." in client.get(f"/plan?tydzien={WEEK}").text
 
 
@@ -377,13 +377,13 @@ def test_undo_restoring_approved_plan_pushes_again(tmp_path: Path) -> None:
 
 def test_undo_with_nothing_to_undo_removes_our_entries(tmp_path: Path) -> None:
     client, store, cloud = _cloud_client(tmp_path)
-    cloud.items = {"obcy": "Mleko"}
+    cloud.stored = {"obcy": "Mleko"}
     _approved_plan(client)
     resp = client.post("/plan/cofnij", data={"tydzien": WEEK})
     notice = _location(resp)["notice"][0]
-    assert cloud.items == {"obcy": "Mleko"}
+    assert cloud.stored == {"obcy": "Mleko"}
     assert not any(cloud.calendar.values())
-    assert store.cookidoo_pushes(date.fromisoformat(WEEK)) == []
+    assert store.cookidoo_pushes(date.fromisoformat(WEEK), "osoba@example.org") == []
     page = client.get(f"/plan?tydzien={WEEK}&notice={notice}").text
     assert "Nie ma czego cofnąć w planie; usuwam pozycje Diety z Cookidoo." in page
     resp = client.post("/plan/cofnij", data={"tydzien": WEEK})
@@ -411,3 +411,25 @@ def test_without_cookidoo_login_no_banner_and_default_pusher_is_idle(tmp_path: P
     _approved_plan(client)
     assert client.post("/plan/cookidoo", data={"tydzien": WEEK}).status_code == 303
     assert "Cookidoo" not in client.get(f"/plan?tydzien={WEEK}").text
+
+
+def test_undo_inside_a_draft_sends_nothing(tmp_path: Path) -> None:
+    client, store, cloud = _cloud_client(tmp_path)
+    _approved_plan(client)
+    client.post("/plan/generuj", data={"tydzien": WEEK, "potwierdz": "1"})
+    client.post("/plan/generuj", data={"tydzien": WEEK})
+    calls = list(cloud.calls)
+    resp = client.post("/plan/cofnij", data={"tydzien": WEEK})
+    assert _location(resp)["notice"] == ["undone"]
+    assert cloud.calls == calls and any(cloud.calendar.values())
+
+
+def test_resend_on_a_draft_says_it_only_removes(tmp_path: Path) -> None:
+    client, _, cloud = _cloud_client(tmp_path)
+    _approved_plan(client)
+    client.post("/plan/generuj", data={"tydzien": WEEK, "potwierdz": "1"})
+    resp = client.post("/plan/cookidoo", data={"tydzien": WEEK})
+    notice = _location(resp)["notice"][0]
+    assert not any(cloud.calendar.values())
+    page = client.get(f"/plan?tydzien={WEEK}&notice={notice}").text
+    assert "usuwam tylko poprzednie wpisy z Cookidoo" in page

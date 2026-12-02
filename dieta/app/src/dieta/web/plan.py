@@ -30,6 +30,7 @@ MAX_WARNING_CHARS = 200
 MODES = {"los": "random", "polubione": "liked"}
 ZAKRESY = ("sesja", "dzien")
 NOTICE_COOKIDOO_CLEANUP = "cookidoo_cleanup"
+NOTICE_COOKIDOO_NOT_APPROVED = "cookidoo_not_approved"
 
 NOTICE_TEXT = {
     svc.NOTICE_GENERATED: "Plan wygenerowany. Sprawdź bilans dnia i zatwierdź, gdy pasuje.",
@@ -45,6 +46,9 @@ NOTICE_TEXT = {
     svc.NOTICE_UNCHANGED: "Plan bez zmian.",
     svc.NOTICE_NOT_FOUND: "Nie znaleziono pozycji planu.",
     NOTICE_COOKIDOO_CLEANUP: "Nie ma czego cofnąć w planie; usuwam pozycje Diety z Cookidoo.",
+    NOTICE_COOKIDOO_NOT_APPROVED: (
+        "Plan nie jest zatwierdzony albo tydzień minął: usuwam tylko poprzednie wpisy z Cookidoo."
+    ),
     "bad": "Nieprawidłowe żądanie, nic nie zmieniono.",
 }
 
@@ -63,6 +67,10 @@ def make_plan_router(
 
     def week_of(raw: str) -> date:
         return svc.monday_of(raw, date.today())
+
+    def approved(week: date) -> bool:
+        plan = store.plan(week)
+        return plan is not None and plan.status == "approved"
 
     @router.get("/plan")
     def plan_page(
@@ -141,9 +149,13 @@ def make_plan_router(
     @router.post("/plan/cofnij")
     def undo(background: BackgroundTasks, tydzien: str = Form("")) -> Response:
         week = week_of(tydzien)
+        was_approved = approved(week)
         notice = svc.undo(store, week).notice
-        if notice == svc.NOTICE_UNDONE:  # sync sam wypchnie tylko przywrócony plan zatwierdzony
-            background.add_task(pusher.submit(week, push=True))
+        if notice == svc.NOTICE_UNDONE:  # cofnięcie wymiany w szkicu nic nie rusza w Cookidoo
+            if approved(week):
+                background.add_task(pusher.submit(week, push=True))
+            elif was_approved:
+                background.add_task(pusher.submit(week, push=False))
         elif notice == svc.NOTICE_NOTHING_TO_UNDO and pusher.has_removable(week):
             background.add_task(pusher.submit(week, push=False))
             notice = NOTICE_COOKIDOO_CLEANUP
@@ -152,7 +164,8 @@ def make_plan_router(
     @router.post("/plan/cookidoo")
     def resend(background: BackgroundTasks, tydzien: str = Form("")) -> Response:
         week = week_of(tydzien)
-        background.add_task(pusher.submit(week, push=True))
-        return go(week)
+        push = pusher.can_push(week)
+        background.add_task(pusher.submit(week, push=push))
+        return go(week, "" if push else NOTICE_COOKIDOO_NOT_APPROVED)
 
     return router

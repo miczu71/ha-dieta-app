@@ -75,6 +75,12 @@ Kopia planu → `docs/ROADMAP_E11.md` w repo i commit docs. Potem C0: instrukcja
 Na każdym etapie: ruff, mypy i pytest w `dieta/app`, verifier ACCEPT. Na żywo po wydaniu: punkty z sekcji „Wydanie” oraz logi add-onu bez wyjątków przez SSH `docker logs`.
 
 ## Stan
+**Przegląd przed wydaniem ZROBIONY 2026-12-02** (code-review, silent-failure-hunter, testy, security): poprawione
+m.in. błąd 503/429 traktowany jak złe hasło, duplikaty i sieroty po utraconej odpowiedzi, wpisy innego konta,
+dzień gotowania po wymianie pierwszego dnia, „Cofnij” w szkicu. 1113 testów, ruff/mypy czyste. Następne: wydanie 0.8.0.
+Świadomie zostawione: ponowna wysyłka dodaje pozycje od nowa (znikają odhaczenia), `list_urls` poza limitem
+dziennym, nocny crawl i zapis planu bez wspólnej blokady.
+
 **C3 ZROBIONE 2026-12-02** (`c244c95`, plan `docs/PLAN_E11_C3.md`): `cookidoo_push.py`, banery w Planie, „Wyślij
 ponownie”. Verifier APPROVE. `simplify` zrobione (fabryka klienta,
 `is_past_week`, `has_removable`; 1093 testy). **Następne: code-review → wydanie 0.8.0** (baza `4e23016..HEAD`,

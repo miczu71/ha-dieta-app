@@ -350,6 +350,7 @@ _MIGRATIONS: list[str] = [
     );
     CREATE TABLE cookidoo_push (
         id INTEGER PRIMARY KEY,
+        email TEXT NOT NULL,
         week_start TEXT NOT NULL,
         kind TEXT NOT NULL CHECK(kind IN ('calendar','item')),
         cookidoo_id TEXT NOT NULL, recipe_id TEXT, date TEXT
@@ -888,14 +889,19 @@ class Store:
         with closing(self._connect()) as conn, conn:
             conn.execute("UPDATE cookidoo_account SET blocked_day = NULL WHERE id = 1")
 
+    def forget_cookidoo_account(self, *, keep_email: str | None) -> None:
+        """Token konta, którego nie ma już w opcjach, nie zostaje w bazie (ani w backupach HA)."""
+        with closing(self._connect()) as conn, conn:
+            conn.execute("DELETE FROM cookidoo_account WHERE email IS NOT ?", (keep_email,))
+
     # --- Cookidoo: nasze wpisy (migracja v14) ---
 
-    def cookidoo_pushes(self, week_start: date) -> list[CookidooPush]:
+    def cookidoo_pushes(self, week_start: date, email: str) -> list[CookidooPush]:
         with closing(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT id, week_start, kind, cookidoo_id, recipe_id, date FROM cookidoo_push "
-                "WHERE week_start = ? ORDER BY id",
-                (week_start.isoformat(),),
+                "WHERE week_start = ? AND email = ? ORDER BY id",
+                (week_start.isoformat(), email),
             ).fetchall()
         return [CookidooPush(*r) for r in rows]
 
@@ -905,14 +911,22 @@ class Store:
         kind: Literal["calendar", "item"],
         cookidoo_id: str,
         *,
+        email: str,
         recipe_id: str | None = None,
         day: date | None = None,
     ) -> None:
         with closing(self._connect()) as conn, conn:
             conn.execute(
-                "INSERT INTO cookidoo_push (week_start, kind, cookidoo_id, recipe_id, date) "
-                "VALUES (?,?,?,?,?)",
-                (week_start.isoformat(), kind, cookidoo_id, recipe_id, day.isoformat() if day else None),
+                "INSERT INTO cookidoo_push (email, week_start, kind, cookidoo_id, recipe_id, date) "
+                "VALUES (?,?,?,?,?,?)",
+                (
+                    email,
+                    week_start.isoformat(),
+                    kind,
+                    cookidoo_id,
+                    recipe_id,
+                    day.isoformat() if day else None,
+                ),
             )
 
     def delete_cookidoo_push(self, ids: Iterable[int]) -> None:

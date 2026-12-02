@@ -261,8 +261,13 @@ def _fail(store: Store, rid: str, day: date, error: Exception | None = None) -> 
 def test_failed_recipe_goes_to_end_of_list(store: Store) -> None:
     client = FakeClient(custom=["r1", "r2", "r3"], managed=["r4", "r5"])
     _fail(store, "r1", TODAY)
-    _fail(store, "r4", TODAY, CookidooAbort("Cookidoo: przerwano"))
+    _fail(store, "r4", TODAY)
     assert _list(CookidooSource(client, store, today=TODAY)) == ["r2", "r3", "r5", "r1", "r4"]
+
+
+def test_abort_is_not_a_recipe_failure(store: Store) -> None:
+    _fail(store, "r1", TODAY, CookidooAbort("Cookidoo: przerwano"))
+    assert store.meta_keys("cookidoo_fail:") == set()
 
 
 def test_third_distinct_day_writes_crawl_skip(store: Store) -> None:
@@ -329,7 +334,7 @@ def test_login_block_is_not_a_recipe_failure(store: Store) -> None:
 
 def test_broken_recipes_do_not_starve_source_or_cursor(store: Store, tmp_path: Path) -> None:
     broken = {rid: CookidooError("Cookidoo: błąd") for rid in ("r1", "r2")}
-    broken["r3"] = CookidooAbort("Cookidoo: przerwano")
+    broken["r3"] = CookidooError("Cookidoo: błąd")
     search = {("019", 0): ["r1", "r2", "r3"], ("019", 1): ["r9"]}
     for day in range(3):
         client = FakeClient(custom=["r1", "r2", "r3", "r4"], search=search, errors=dict(broken))
@@ -352,8 +357,18 @@ def test_broken_recipes_do_not_starve_source_or_cursor(store: Store, tmp_path: P
 # --- częściowe błędy listowania ---------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("key", ["search:002", "managed", "managed_page", "custom_page"])
-def test_partial_list_error_keeps_rest_and_cursor(store: Store, key: str) -> None:
+@pytest.mark.parametrize(
+    ("key", "expected", "cursor"),
+    [
+        ("search:002", ["r1", "r2", "r3", "r4"], None),  # błąd wyszukiwania: kursor stoi
+        ("managed", ["r1", "r3", "r4", "r5"], "1"),  # błąd kolekcji nie wstrzymuje wyszukiwania
+        ("managed_page", ["r1", "r2", "r3", "r4", "r5"], "1"),
+        ("custom_page", ["r1", "r2", "r3", "r4", "r5"], "1"),
+    ],
+)
+def test_partial_list_error_keeps_rest_and_cursor(
+    store: Store, key: str, expected: list[str], cursor: str | None
+) -> None:
     client = FakeClient(
         custom=["r1"],
         managed=["r2"],
@@ -362,9 +377,8 @@ def test_partial_list_error_keeps_rest_and_cursor(store: Store, key: str) -> Non
     )
     for rid in ("r3", "r4"):
         _known(store, rid)  # bez błędu kursor przeszedłby dalej
-    expected = ["r1", "r3", "r4"] if key == "managed" else ["r1", "r2", "r3", "r4"]
     assert _list(CookidooSource(client, store)) == expected
-    assert store.get_meta(CURSOR) is None and set(client.pages) == {0}
+    assert store.get_meta(CURSOR) == cursor
     assert "strona nieudana" in (store.get_meta("last_crawl_error:cookidoo") or "")
 
 
@@ -373,6 +387,17 @@ def test_failed_category_in_empty_level_keeps_cursor(store: Store) -> None:
     client = FakeClient(custom=["r1"], errors={"search:019": CookidooError("Cookidoo: błąd")})
     assert _list(CookidooSource(client, store)) == ["r1"]
     assert store.get_meta(CURSOR) == "5"
+
+
+def test_permanently_broken_category_stalls_cursor_only_twice(store: Store) -> None:
+    search = {("019", 0): ["r3"], ("019", 1): ["r5"]}
+    _known(store, "r3")
+    cursors = []
+    for _ in range(3):
+        client = FakeClient(search=search, errors={"search:002": CookidooError("Cookidoo: błąd")})
+        _list(CookidooSource(client, store))
+        cursors.append(store.get_meta(CURSOR))
+    assert cursors == [None, None, "1"]
 
 
 def test_partial_list_error_survives_crawl(store: Store, tmp_path: Path) -> None:
@@ -481,7 +506,10 @@ def test_default_runner_passes_factory_and_clears_block(
     )
     runner = default_crawl_runner(_settings(tmp_path, **over), store)
     account = store.cookidoo_account()
-    assert account is not None and (account.blocked_day is None) is configured
+    if configured:
+        assert account is not None and account.blocked_day is None
+    else:
+        assert account is None  # login usunięty z opcji: token nie zostaje w bazie
     runner(None)
     if configured:
         with seen["cookidoo_client"]() as client:  # leniwy: bez zapytania nie ma sieci

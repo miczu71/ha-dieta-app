@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import traceback
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -46,7 +47,7 @@ from dieta.nutrition_lookup import (
 from dieta.settings import Settings
 from dieta.sources.aniagotuje import AniagotujeSource
 from dieta.sources.base import Fetch, RecipeSource
-from dieta.sources.cookidoo import CookidooApi, CookidooSource
+from dieta.sources.cookidoo import CookidooApi, CookidooError, CookidooSource
 from dieta.sources.lidl import LidlSource
 from dieta.sources.policzona import PolicznaSource
 from dieta.sources.respo import RespoSource
@@ -86,8 +87,15 @@ def _crawl_cookidoo(
             source = CookidooSource(client, store, today=today)
             return crawl(store, source, fetch=source.fetch, today=today, limit=settings.cookidoo_daily_limit)
     except Exception as exc:  # tylko typ: komunikaty biblioteki mogą zawierać tokeny i adresy
-        log.warning("Katalog: crawl cookidoo przerwany (%s)", type(exc).__name__)
-        store.set_meta("last_crawl_error:cookidoo", f"błąd źródła ({type(exc).__name__})")
+        # ``CookidooError`` ma nasz, bezpieczny komunikat; z reszty tylko typ i ramki
+        detail = str(exc) if isinstance(exc, CookidooError) else f"błąd źródła ({type(exc).__name__})"
+        frames = " <- ".join(  # same miejsca w kodzie, bez treści wyjątku i linii
+            f"{f.filename}:{f.lineno} {f.name}" for f in reversed(traceback.extract_tb(exc.__traceback__))
+        )
+        log.warning("Katalog: crawl cookidoo przerwany: %s\n%s", detail, frames)
+        store.set_meta("last_crawl_error:cookidoo", detail[:300])
+        store.set_meta("last_crawl_errors:cookidoo", "1")
+        store.set_meta("last_crawl_skipped:cookidoo", "0")
         return None
 
 
@@ -347,6 +355,9 @@ def cookidoo_client_factory(settings: Settings, store: Store) -> Callable[[], Co
 def default_crawl_runner(settings: Settings, store: Store) -> CrawlRunner:
     """Prawdziwy potok (sieć, LLM z opcji); jeden przebieg naraz (nocny i ręczny nie nakładają się)."""
     lock = threading.Lock()
+    store.forget_cookidoo_account(
+        keep_email=settings.cookidoo_email if settings.cookidoo_configured else None
+    )
     if settings.cookidoo_configured:
         store.clear_cookidoo_block()  # zmiana opcji restartuje add-on: nowe dane logowania od razu
 

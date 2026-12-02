@@ -25,6 +25,8 @@ SEARCH_CATEGORIES = tuple(
     f"VrkNavCategory-RPF-{n}" for n in ("019", "002", "004", "005", "006", "001", "020")
 )
 CURSOR_KEY = "cookidoo_search_page"
+STALL_KEY = "cookidoo_search_stall"
+MAX_STALL_RUNS = 3  # trwale zepsuta kategoria nie może zatrzymać kursora na zawsze
 MAX_LEVELS = 3  # tyle stron wyszukiwania (po wszystkich kategoriach) najwyżej na przebieg
 FAIL_PREFIX = "cookidoo_fail:"  # + id przepisu; wartość „<liczba różnych dni>:<ostatni dzień ISO>”
 MAX_FAIL_DAYS = 3  # po tylu różnych dniach z błędem przepis trafia do ``crawl_skip``
@@ -150,7 +152,7 @@ class CookidooSource:
         recipe_id = url.removeprefix(URL_PREFIX)
         try:
             details = self._client.details(recipe_id)
-        except CookidooLoginBlocked:
+        except CookidooAbort:  # sieć albo logowanie, nie wina przepisu
             raise
         except CookidooError as exc:
             self._record_failure(url, recipe_id, str(exc))
@@ -214,7 +216,7 @@ class CookidooSource:
     ) -> list[str]:
         """Strony wyszukiwania od kursora; kursor mija tylko stronę, której wszystkie id są już znane.
 
-        Po jakimkolwiek błędzie listowania kursor stoi.
+        Po błędzie wyszukiwania kursor stoi, ale najwyżej przez ``MAX_STALL_RUNS`` - 1 przebiegów z rzędu.
         """
         raw = self._store.get_meta(CURSOR_KEY) or ""
         page = int(raw) if raw.isdigit() else 0
@@ -223,16 +225,25 @@ class CookidooSource:
         known |= {key.removeprefix(prefix) for key in self._store.meta_keys(prefix)}
         found: list[str] = []
         for _ in range(MAX_LEVELS):
+            before = len(errors)  # błędy kolekcji nie wstrzymują wyszukiwania
             per_category = [
                 attempt(partial(self._client.search_ids, category, page)) for category in SEARCH_CATEGORIES
             ]
+            failed = len(errors) > before
             if not any(per_category):  # koniec wyników: następny przebieg od początku
-                if not errors:
+                if not failed:
                     self._store.set_meta(CURSOR_KEY, "0")
                 break
             level = self._valid(_interleave(*per_category))
             found.extend(level)
-            if errors or any(URL_PREFIX + rid not in known for rid in level):
+            if failed:
+                raw = self._store.get_meta(STALL_KEY) or ""
+                stalled = (int(raw) if raw.isdigit() else 0) + 1
+                if stalled < MAX_STALL_RUNS:
+                    self._store.set_meta(STALL_KEY, str(stalled))
+                    break
+            self._store.delete_meta(STALL_KEY)
+            if any(URL_PREFIX + rid not in known for rid in level):
                 break
             page += 1
             self._store.set_meta(CURSOR_KEY, str(page))
