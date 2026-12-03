@@ -41,11 +41,8 @@ def run_once(
             acc = store.zepp_account(pid)
         if acc is None or acc.status != "reconnect" or not settings.push_notify:
             continue
-        if store.get_meta(reconnect_pushed_key(pid)):
-            continue
         message = f"Połącz ponownie konto Zepp — {person_name(store, settings, pid)}"
-        if sender(settings.push_notify, "Dieta", message, push._panel_path()):
-            store.set_meta(reconnect_pushed_key(pid), "1")
+        push.notify_once(store, settings, reconnect_pushed_key(pid), message, sender)
     return results
 
 

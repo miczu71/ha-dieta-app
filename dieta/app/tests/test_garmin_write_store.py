@@ -9,7 +9,7 @@ TOKENS = "SENTINEL-TOKENS"
 
 
 def _account(person_id: int = 1) -> GarminWriteAccount:
-    return GarminWriteAccount(person_id, TOKENS, "linked", None, NOW, None, False)
+    return GarminWriteAccount(person_id, TOKENS, "linked", None, NOW, None)
 
 
 def test_migration_v15_to_v16_adds_tables_and_backs_up(tmp_path: Path) -> None:
@@ -38,7 +38,7 @@ def test_account_roundtrip_hides_tokens_in_repr(tmp_path: Path) -> None:
     store.save_garmin_write_account(_account())
     account = store.garmin_write_account(1)
     assert account == _account()
-    assert account is not None and account.backfill_done is False
+    assert account is not None
     assert TOKENS not in repr(account)
     assert store.garmin_write_account(2) is None
 

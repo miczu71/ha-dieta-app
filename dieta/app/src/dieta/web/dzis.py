@@ -234,9 +234,6 @@ def make_dzis_router(
             },
         )
 
-    def same_template(loaded: str, typed: str) -> bool:
-        return om.clean_name(loaded).casefold() == om.clean_name(typed).casefold()
-
     def find_template(raw: str) -> MealTemplate | None:
         meal_id = _int(raw)
         return next((t for t in store.own_meals() if t.id == meal_id), None)
@@ -377,7 +374,7 @@ def make_dzis_router(
             snack_id=snack_id,
             also_multiplier=factor,
             # tytuł z szablonu tylko, gdy w polu nadal jest wczytana nazwa (wielkość liter bez znaczenia)
-            title=om.saved_template_name(store, loaded) if same_template(loaded, template_name) else None,
+            title=om.saved_template_name(store, loaded) if om.same_name(loaded, template_name) else None,
         )
         if result.error is not None:
             return page(result.error, totals)

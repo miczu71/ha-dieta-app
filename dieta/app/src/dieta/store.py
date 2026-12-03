@@ -381,8 +381,7 @@ _MIGRATIONS: list[str] = [
         person_id INTEGER PRIMARY KEY CHECK(person_id IN (1,2)),
         tokens_json TEXT NOT NULL,
         status TEXT NOT NULL CHECK(status IN ('linked','relogin')),
-        last_error TEXT, linked_ts INTEGER NOT NULL, last_push_ts INTEGER,
-        backfill_done INTEGER NOT NULL DEFAULT 0
+        last_error TEXT, linked_ts INTEGER NOT NULL, last_push_ts INTEGER
     );
     CREATE TABLE garmin_weight_push (
         person_id INTEGER NOT NULL CHECK(person_id IN (1,2)), ts INTEGER NOT NULL,
@@ -456,7 +455,6 @@ class GarminWriteAccount:
     last_error: str | None
     linked_ts: int  # pierwsze połączenie: od niego liczy się okno zaległych ważeń
     last_push_ts: int | None
-    backfill_done: bool
 
 
 @dataclass(frozen=True)
@@ -476,6 +474,11 @@ class ActivityDay:
     def burned_kcal(self) -> int | None:
         """Spalone kcal, gdy dzień ma dane (zegarek noszony i suma > 0)."""
         return self.total_kcal if self.wellness and self.total_kcal and self.total_kcal > 0 else None
+
+    @property
+    def worn_steps(self) -> int | None:
+        """Kroki, gdy zegarek był noszony."""
+        return self.steps if self.wellness else None
 
 
 @dataclass(frozen=True)
@@ -528,6 +531,10 @@ _BODY_COLUMNS = tuple(f.name for f in fields(BodyRow))
 _ZEPP_COLUMNS = tuple(f.name for f in fields(ZeppAccount))
 _GARMIN_COLUMNS = tuple(f.name for f in fields(GarminAccount))
 _ACTIVITY_COLUMNS = tuple(f.name for f in fields(ActivityDay))
+_GARMIN_PENDING = (
+    "FROM body_measurement b WHERE person_id = ? AND source = 'zepp' AND weight_kg > 0 AND ts >= ? "
+    "AND NOT EXISTS (SELECT 1 FROM garmin_weight_push p WHERE p.person_id = b.person_id AND p.ts = b.ts)"
+)
 _GARMIN_WRITE_COLUMNS = tuple(f.name for f in fields(GarminWriteAccount))
 _COOKIDOO_COLUMNS = tuple(f.name for f in fields(CookidooAccount))
 
@@ -1233,9 +1240,7 @@ class Store:
             row = conn.execute(sql, (person_id,)).fetchone()
         if row is None:
             return None
-        values = dict(zip(_GARMIN_WRITE_COLUMNS, row, strict=True))
-        values["backfill_done"] = bool(values["backfill_done"])
-        return GarminWriteAccount(**values)
+        return GarminWriteAccount(**dict(zip(_GARMIN_WRITE_COLUMNS, row, strict=True)))
 
     def save_garmin_write_account(self, account: GarminWriteAccount) -> None:
         _check_person(account.person_id)
@@ -1257,18 +1262,14 @@ class Store:
         tokens: str,
         status: GarminWriteStatus,
         last_error: str | None,
-        backfill_done: bool = False,
     ) -> bool:
-        """Wynik przebiegu, tylko gdy konto ma wciąż ``expected_tokens`` (nie odłączone, nie podmienione).
-
-        ``backfill_done=False`` nie kasuje wcześniej ustawionej flagi.
-        """
+        """Wynik przebiegu, tylko gdy konto ma wciąż ``expected_tokens`` (nie odłączone, nie podmienione)."""
         _check_person(person_id)
         with closing(self._connect()) as conn, conn:
             cursor = conn.execute(
-                "UPDATE garmin_write_account SET tokens_json = ?, status = ?, last_error = ?, "
-                "backfill_done = MAX(backfill_done, ?) WHERE person_id = ? AND tokens_json = ?",
-                (tokens, status, last_error, backfill_done, person_id, expected_tokens),
+                "UPDATE garmin_write_account SET tokens_json = ?, status = ?, last_error = ? "
+                "WHERE person_id = ? AND tokens_json = ?",
+                (tokens, status, last_error, person_id, expected_tokens),
             )
             return cursor.rowcount == 1
 
@@ -1297,15 +1298,17 @@ class Store:
     def garmin_pending_weights(self, person_id: int, since_ts: int) -> list[BodyRow]:
         """Ważenia z Zepp od ``since_ts`` jeszcze niewysłane do Garmina, od najstarszego."""
         _check_person(person_id)
-        sql = (
-            f"SELECT {', '.join(_BODY_COLUMNS)} FROM body_measurement b "
-            "WHERE person_id = ? AND source = 'zepp' AND weight_kg > 0 AND ts >= ? "
-            "AND NOT EXISTS (SELECT 1 FROM garmin_weight_push p "
-            "WHERE p.person_id = b.person_id AND p.ts = b.ts) ORDER BY ts"
-        )
+        sql = f"SELECT {', '.join(_BODY_COLUMNS)} {_GARMIN_PENDING} ORDER BY ts"
         with closing(self._connect()) as conn:
             rows = conn.execute(sql, (person_id, since_ts)).fetchall()
         return [BodyRow(*r) for r in rows]
+
+    def garmin_pending_count(self, person_id: int, since_ts: int) -> int:
+        _check_person(person_id)
+        with closing(self._connect()) as conn:
+            return int(
+                conn.execute(f"SELECT COUNT(*) {_GARMIN_PENDING}", (person_id, since_ts)).fetchone()[0]
+            )
 
     def garmin_pushed_count(self, person_id: int) -> int:
         _check_person(person_id)

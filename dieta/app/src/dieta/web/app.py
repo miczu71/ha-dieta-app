@@ -150,7 +150,7 @@ def build_card(store: Store, settings: Settings, person_id: int) -> Card:
     today = date.today()
     activity = store.activity_days(person_id, today - timedelta(days=ACTIVITY_DAYS - 1), today)
     card.activity_chart = activity_chart(activity)
-    with_data = [r for r in activity if r.burned_kcal is not None or (r.wellness and r.steps is not None)]
+    with_data = [r for r in activity if r.burned_kcal is not None or r.worn_steps is not None]
     card.activity_rows = list(reversed(with_data))[:ACTIVITY_TABLE_ROWS]
     body_rows = store.body_measurements(person_id)
     if body_rows:

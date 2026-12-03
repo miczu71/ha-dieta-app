@@ -137,7 +137,7 @@ class GarminWriteService:
             sending=self._push_lock.locked(),
             last_push_ts=account.last_push_ts if account else None,
             sent=self._store.garmin_pushed_count(person_id),
-            waiting=len(self._store.garmin_pending_weights(person_id, _since(account))) if account else 0,
+            waiting=self._store.garmin_pending_count(person_id, _since(account)) if account else 0,
             last_error=account.last_error if account else None,
         )
 
@@ -161,7 +161,6 @@ class GarminWriteService:
                 last_error=None,
                 linked_ts=old.linked_ts if old else int(self._now()),
                 last_push_ts=old.last_push_ts if old else None,
-                backfill_done=old.backfill_done if old else False,
             )
         )
         self._store.set_meta(relogin_pushed_key(person_id), "")
@@ -238,7 +237,7 @@ class GarminWriteService:
         tokens = account.tokens_json
         rows = self._store.garmin_pending_weights(person_id, _since(account))
         if not rows:
-            if account.backfill_done and account.last_error is None:
+            if account.last_error is None:
                 return PushResult("ok")  # bez zbędnego zapisu (unieważniałby cache)
             return self._finish(person_id, tokens, 0)
         try:
@@ -289,7 +288,6 @@ class GarminWriteService:
             tokens=tokens,
             status="linked",
             last_error=None,
-            backfill_done=True,
         )
         return PushResult("ok" if saved else "not_connected", sent)
 
@@ -318,14 +316,11 @@ class GarminWriteService:
         if result.code in ("rate_limited", "error", "relogin"):
             log.warning("garmin zapis: osoba %s → %s", person_id, result.code)
         account = self._store.garmin_write_account(person_id)
-        if account is None or account.status != "relogin" or not self._settings.push_notify:
-            return result
-        if self._store.get_meta(relogin_pushed_key(person_id)):
+        if account is None or account.status != "relogin":
             return result
         name = person_name(self._store, self._settings, person_id)
         message = f"Zaloguj ponownie zapis do Garmina — {name}"
-        if self._sender(self._settings.push_notify, "Dieta", message, push._panel_path()):
-            self._store.set_meta(relogin_pushed_key(person_id), "1")
+        push.notify_once(self._store, self._settings, relogin_pushed_key(person_id), message, self._sender)
         return result
 
     def _guarded(self, person_id: int, *, wait: bool = False) -> None:

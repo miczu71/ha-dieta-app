@@ -523,10 +523,13 @@ def _name_taken_elsewhere(store: Store, name: str, slot: str) -> str | None:
     return None
 
 
+def same_name(a: str, b: str) -> bool:
+    return clean_name(a).casefold() == clean_name(b).casefold()
+
+
 def saved_template_name(store: Store, name: str) -> str | None:
     """Nazwa zapisanego szablonu odpowiadająca ``name`` (np. z pola po „Wczytaj”); inaczej None."""
-    key = clean_name(name).casefold()
-    return next((m.name for m in store.own_meals() if clean_name(m.name).casefold() == key), None)
+    return next((m.name for m in store.own_meals() if same_name(m.name, name)), None)
 
 
 def save_template(store: Store, name: str, slot: str, previews: Sequence[Preview]) -> str | None:

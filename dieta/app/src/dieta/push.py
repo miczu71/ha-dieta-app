@@ -103,6 +103,14 @@ def send(service: str, title: str, message: str, path: str) -> bool:
         return False
 
 
+def notify_once(store: Store, settings: Settings, meta_key: str, message: str, sender: Sender = send) -> None:
+    """Jeden push na zdarzenie: flaga ``meta_key`` dopiero po udanej wysyłce, inaczej ponowienie."""
+    if not settings.push_notify or store.get_meta(meta_key):
+        return
+    if sender(settings.push_notify, "Dieta", message, _panel_path()):
+        store.set_meta(meta_key, "1")
+
+
 def run_once(
     settings: Settings,
     store: Store,

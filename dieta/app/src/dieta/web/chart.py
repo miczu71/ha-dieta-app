@@ -127,7 +127,7 @@ def _bar_chart(bars: list[tuple[date, int, bool]], d0: date, d1: date, label: st
 def activity_chart(rows: list[ActivityDay]) -> str:
     """Dwa wykresy słupkowe z podpisami: spalone kcal i kroki; pusty ciąg, gdy brak danych."""
     kcal = [(r.day, r.burned_kcal, r.complete) for r in rows if r.burned_kcal is not None]
-    steps = [(r.day, r.steps, r.complete) for r in rows if r.wellness and r.steps is not None]
+    steps = [(r.day, r.worn_steps, r.complete) for r in rows if r.worn_steps is not None]
     days = [b[0] for b in kcal + steps]
     if not days:
         return ""

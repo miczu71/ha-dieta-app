@@ -181,7 +181,7 @@ def test_push_sends_window_oldest_first_with_spacing_and_dedups(
     assert sleeps == [10, 10]
     account = store.garmin_write_account(1)
     assert account is not None
-    assert account.backfill_done and account.last_error is None and account.last_push_ts == NOW
+    assert account.last_error is None and account.last_push_ts == NOW
     assert account.tokens_json == "SYNTH-GARMIN-TOKENS-3"
     assert svc.push_pending(1) == PushResult("ok", 0)
     assert len(fake.uploads) == 3 and len(fake.opened) == 1
@@ -205,12 +205,12 @@ def test_rate_limit_stops_and_resumes(svc: GarminWriteService, store: Store, fak
     assert svc.push_pending(1) == PushResult("rate_limited", 1)
     account = store.garmin_write_account(1)
     assert account is not None
-    assert account.status == "linked" and not account.backfill_done
+    assert account.status == "linked"
     assert account.last_error is not None and "429" in account.last_error
     assert account.tokens_json == "SYNTH-GARMIN-TOKENS-2"  # rotacja przy nieudanej wysyłce też zapisana
     assert svc.push_pending(1) == PushResult("ok", 2)
     account = store.garmin_write_account(1)
-    assert account is not None and account.backfill_done and account.last_error is None
+    assert account is not None and account.last_error is None
     assert len({w for w, _ in fake.uploads}) == 3
 
 
@@ -351,8 +351,7 @@ def test_stop_interrupts_backfill(store: Store, settings: Settings, fake: FakeWr
     _link(svc)
     fake.on_upload = svc.stop  # domyślny sleep czeka na zdarzenie stopu: wraca od razu
     assert svc.push_pending(1) == PushResult("stopped", 1)
-    account = store.garmin_write_account(1)
-    assert account is not None and not account.backfill_done
+    assert store.garmin_pushed_count(1) == 1
 
 
 def test_only_one_run_at_a_time(svc: GarminWriteService, store: Store, fake: FakeWriteClient) -> None:
