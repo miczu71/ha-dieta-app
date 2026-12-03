@@ -47,7 +47,7 @@
   </div>
   <p class="dz-sub dz-num">Białko {{ por(p.eaten_protein) }} g · tłuszcz {{ por(p.eaten_fat) }} g · węglowodany {{ por(p.eaten_carbs) }} g</p>
   {% if p.garmin %}
-  <p class="dz-sub dz-num">Spalone wg Garmina: {% if p.burned_kcal is none %}—{% else %}{{ p.burned_kcal }} kcal{% if p.burned_partial and p.burned_until %} (do {{ p.burned_until }}){% endif %}{% if p.eaten_kcal > 0 %} · zjedzone − spalone: {{ diff(p.eaten_kcal - p.burned_kcal) }} kcal{% endif %}{% if p.steps is not none %} · kroki: {{ p.steps }}{% endif %}{% if p.active_minutes is not none %} · aktywność: {{ p.active_minutes }} min{% endif %}{% endif %}</p>
+  <p class="dz-sub dz-num">Spalone wg Garmina: {% if p.burned_kcal is none %}—{% else %}{{ p.burned_kcal }} kcal{% if p.burned_partial and p.burned_until %} (do {{ p.burned_until }}){% endif %}{% if p.eaten_kcal > 0 %} · zjedzone − spalone: {{ diff(p.eaten_kcal - p.burned_kcal) }} kcal{% endif %}{% if p.steps is not none %} · kroki: {{ p.steps }}{% if p.steps_goal %} / {{ p.steps_goal }}{% endif %}{% endif %}{% if p.active_minutes is not none %} · aktywność: {{ p.active_minutes }} min{% endif %}{% endif %}</p>
   {% endif %}
   {% endfor %}
 </section>

@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from dieta.settings import Settings
 from dieta.store import ActivityDay, BodyRow, Store
 from dieta.web.app import build_card, create_app
-from dieta.web.chart import activity_chart, body_chart
+from dieta.web.chart import activity_chart, body_chart, kcal_level, rolling_median, steps_level
 
 DAY = date(2026, 11, 20)
 
@@ -22,8 +22,9 @@ def _day(
     wellness: bool = True,
     complete: bool = True,
     active: int | None = 600,
+    goal: int | None = None,
 ) -> ActivityDay:
-    return ActivityDay(day, total, active, 1800, steps, 45, wellness, "23:59", complete, 0)
+    return ActivityDay(day, total, active, 1800, steps, 45, wellness, "23:59", complete, 0, goal)
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -138,7 +139,7 @@ def test_profile_page_without_activity_has_no_history(tmp_path: Path) -> None:
 def test_profile_page_shows_charts_and_table_without_linked_account(tmp_path: Path) -> None:
     c = _client(tmp_path)
     today = date.today()
-    days = [_day(today - timedelta(days=i), 2500, 7000) for i in range(1, 20)]
+    days = [_day(today - timedelta(days=i), 2500, 7000, goal=8000) for i in range(1, 20)]
     days.append(_day(today, 1100, None, complete=False, active=None))
     days.append(_day(today - timedelta(days=25), 100, 1, wellness=False))
     _store(tmp_path).upsert_activity_days(1, days)
@@ -153,13 +154,14 @@ def test_profile_page_shows_charts_and_table_without_linked_account(tmp_path: Pa
     assert html.index("<summary>Ostatnie 14 dni</summary>") < html.index("<summary>Konto Garmin</summary>")
     assert '<details class="dz-details">\n    <summary>Ostatnie 14 dni</summary>' in html
     table = html.split("<summary>Ostatnie 14 dni</summary>")[1].split("</table>")[0]
-    assert 'class="dz-table"' in table
-    assert re.findall(r"<th>(.*?)</th>", table) == ["Dzień", "Spalone kcal", "Aktywne", "Kroki", "Stan"]
+    assert 'class="dz-table dz-table--words"' in table
+    headers = ["Dzień", "Spalone kcal", "Aktywne", "Kroki", "Cel", "Stan"]
+    assert re.findall(r"<th>(.*?)</th>", table) == headers
     rows = [re.findall(r"<td[^>]*>(.*?)</td>", r) for r in table.split("<tbody>")[1].split("</tr>")]
     rows = [r for r in rows if r]
     assert len(rows) == 14
-    assert rows[0] == [today.strftime("%d.%m"), "1100", "–", "–", "niepełny"]
-    assert rows[1] == [(today - timedelta(days=1)).strftime("%d.%m"), "2500", "600", "7000", "pełny"]
+    assert rows[0] == [today.strftime("%d.%m"), "1100", "–", "–", "–", "niepełny"]
+    assert rows[1] == [(today - timedelta(days=1)).strftime("%d.%m"), "2500", "600", "7000", "8000", "pełny"]
 
 
 def _body(weight: float | None, muscle: float | None, fat: float | None = None, back: int = 0) -> BodyRow:
@@ -188,3 +190,147 @@ def test_history_table_shows_muscle_percent_and_kg(tmp_path: Path) -> None:
     table = c.get("/profile").text.split("30 ostatnich pomiarów")[1].split("</table>")[0]
     cells = [re.findall(r"<td>(.*?)</td>", r) for r in table.split("<tbody>")[1].split("</tr>")]
     assert [r[3] for r in cells if r] == ["–", "— (55.5 kg)", "75.0 (60.0 kg)"]
+
+
+def _history(end: date, n: int, kcal: int) -> list[ActivityDay]:
+    """n kolejnych pełnych dni przed ``end`` (bez niego) z tą samą wartością kcal."""
+    return [_day(end - timedelta(days=i), kcal) for i in range(1, n + 1)]
+
+
+def _hist60() -> list[ActivityDay]:
+    """Historia do mediany: 60 dni przed DAY i sam DAY (dzień wykresu musi mieć swoją medianę)."""
+    return [*_history(DAY, 60, 2000), _day(DAY, 2000)]
+
+
+def _tips(svg: str) -> list[str]:
+    return re.findall(r'<text [^>]*class="wc-tip"[^>]*>(.*?)</text>', svg)
+
+
+def test_steps_level_boundaries_are_integer_exact() -> None:
+    assert steps_level(2299, 4600) == 1  # 2299*2 = 4598 < 4600
+    assert steps_level(2300, 4600) == 2  # dokładnie 50%
+    assert steps_level(4599, 4600) == 2
+    assert steps_level(4600, 4600) == 3  # dokładnie 100%
+    assert steps_level(9000, 4600) == 3
+    assert steps_level(5000, None) is None
+    assert steps_level(5000, 0) is None
+
+
+def test_kcal_level_boundaries_are_integer_exact() -> None:
+    assert kcal_level(1799, 2000) == 1  # 1799*100 < 2000*90
+    assert kcal_level(1800, 2000) == 2  # dokładnie 90%
+    assert kcal_level(2200, 2000) == 2  # dokładnie 110%
+    assert kcal_level(2201, 2000) == 3
+    assert kcal_level(2500, None) is None
+
+
+def test_rolling_median_needs_14_complete_days_in_window() -> None:
+    rows13 = [*_history(DAY, 13, 2000), _day(DAY, 2000)]
+    assert rolling_median(rows13) == {}  # 13 < 14 → brak mediany dla żadnego dnia
+    med = rolling_median([*_history(DAY, 14, 2000), _day(DAY, 2000)])
+    assert med.get(DAY) == 2000
+    assert DAY - timedelta(days=1) not in med  # w oknie dnia d-1 tylko 13 dni
+
+
+def test_rolling_median_window_excludes_day_itself_and_older_than_28() -> None:
+    # 14 dni w oknie: mediana 2000; dwa dni spoza okna (d-29, d-30) z 50000 zmieniłyby ją na 3000
+    window = [_day(DAY - timedelta(days=i), 1000 if i <= 7 else 3000) for i in range(1, 15)]
+    outside = [_day(DAY - timedelta(days=29), 50000), _day(DAY - timedelta(days=30), 50000)]
+    med = rolling_median([*window, *outside, _day(DAY, 9999)])
+    assert med[DAY] == 2000
+
+
+def test_rolling_median_ignores_incomplete_and_no_watch_days() -> None:
+    rows = [*_history(DAY, 13, 2000), _day(DAY, 2000)]
+    rows += [_day(DAY - timedelta(days=14), 2000, complete=False)]
+    rows += [_day(DAY - timedelta(days=15), 2000, wellness=False)]
+    assert rolling_median(rows).get(DAY) is None
+    rows.append(_day(DAY - timedelta(days=16), 2000))
+    assert rolling_median(rows).get(DAY) == 2000
+
+
+def test_rolling_median_even_count_uses_middle_average() -> None:
+    rows = [_day(DAY - timedelta(days=i), 1000 if i <= 7 else 3000) for i in range(1, 15)]
+    assert rolling_median([*rows, _day(DAY, 2400)])[DAY] == 2000
+
+
+def test_kcal_bars_get_levels_and_tooltips_vs_median() -> None:
+    rows = [_day(DAY - timedelta(days=2), 2000), _day(DAY - timedelta(days=1), 2500), _day(DAY, 1500)]
+    kcal, _ = _svgs(activity_chart(rows, _hist60()))
+    assert _bars(kcal) == ["wc-bar wc-l2", "wc-bar wc-l3", "wc-bar wc-l1"]
+    assert _tips(kcal) == [
+        "18.11 · 2000 kcal (+0% vs mediana)",
+        "19.11 · 2500 kcal (+25% vs mediana)",
+        "20.11 · 1500 kcal (-25% vs mediana)",
+    ]
+
+
+def test_kcal_without_median_stays_neutral() -> None:
+    kcal, _ = _svgs(activity_chart([_day(DAY - timedelta(days=1), 2500), _day(DAY, 1500)]))
+    assert _bars(kcal) == ["wc-bar", "wc-bar"]
+    assert _tips(kcal) == ["19.11 · 2500 kcal", "20.11 · 1500 kcal"]
+
+
+def test_partial_day_has_no_level_and_no_median_suffix() -> None:
+    rows = [_day(DAY - timedelta(days=1), 2500), _day(DAY, 2500, complete=False)]
+    kcal, _ = _svgs(activity_chart(rows, _hist60()))
+    assert _bars(kcal) == ["wc-bar wc-l3", "wc-bar wc-bar-partial"]
+    assert _tips(kcal)[1] == "20.11 · 2500 kcal (niepełny)"
+
+
+def test_steps_levels_and_goal_tooltips() -> None:
+    rows = [
+        _day(DAY - timedelta(days=2), 2400, 2299, goal=4600),
+        _day(DAY - timedelta(days=1), 2400, 4600, goal=4600),
+        _day(DAY, 2400, 4210, goal=4610),
+        _day(DAY - timedelta(days=3), 2400, 1000),  # bez celu → neutralny
+    ]
+    _, steps = _svgs(activity_chart(rows))
+    assert _bars(steps) == ["wc-bar wc-l1", "wc-bar wc-l3", "wc-bar wc-l2", "wc-bar"]  # kolejność wejścia
+    assert _tips(steps)[2] == "20.11 · kroki 4210 / cel 4610 (91%)"
+    assert _tips(steps)[3] == "17.11 · kroki 1000"
+
+
+def test_steps_goal_line_is_stepwise_and_breaks_on_gaps() -> None:
+    contiguous = [_day(DAY - timedelta(days=i), 2400, 5000, goal=4600) for i in (2, 1, 0)]
+    _, steps = _svgs(activity_chart(contiguous))
+    assert steps.count('class="wc-ref"') == 1
+    ref = re.search(r'<path d="([^"]*)" class="wc-ref"', steps)
+    assert ref and ref.group(1).count("M") == 1
+    assert ref.group(1).count("L") == 5
+    gapped = [_day(DAY - timedelta(days=2), 2400, 5000, goal=4600), _day(DAY, 2400, 5000, goal=4600)]
+    _, steps = _svgs(activity_chart(gapped))
+    ref = re.search(r'<path d="([^"]*)" class="wc-ref"', steps)
+    assert ref and ref.group(1).count("M") == 2
+
+
+def test_goal_line_covers_scale() -> None:
+    _, steps = _svgs(activity_chart([_day(DAY, 5000, 5000, goal=20000)]))
+    assert ">20000<" in steps
+
+
+def test_median_line_is_drawn_for_days_with_median() -> None:
+    rows = [_day(DAY - timedelta(days=1), 2500), _day(DAY, 2000)]
+    kcal, _ = _svgs(activity_chart(rows, _hist60()))
+    assert kcal.count('class="wc-ref"') == 1
+    assert ">2500<" in kcal  # skala obejmuje linię i słupki
+
+
+def test_legend_escapes_angle_brackets_and_keeps_partial_note() -> None:
+    rows = [_day(DAY - timedelta(days=1), 2500, 2000, goal=4600), _day(DAY, 2000, complete=False)]
+    html = activity_chart(rows)
+    assert "&lt;50%" in html and "&gt;110%" in html
+    assert "≥100%" in html
+    assert "<50%" not in html and ">110%" not in html
+    assert html.count("dzień niepełny") == 2
+
+
+def test_card_median_uses_history_beyond_90_day_window(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    today = date.today()
+    # dzień d = dzisiaj-80 mieści się w oknie wykresu; jego mediana (okno d-28..d-1) leży poza 90 dniami
+    old = [_day(today - timedelta(days=i), 2000) for i in range(95, 109)]
+    store.upsert_activity_days(1, [*old, _day(today - timedelta(days=80), 2500)])
+    card = build_card(store, _settings(tmp_path), 1)
+    assert "2500 kcal (+25% vs mediana)" in card.activity_chart
+    assert all(r.day >= today - timedelta(days=89) for r in card.activity_rows)

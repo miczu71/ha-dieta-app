@@ -77,6 +77,7 @@ def app_version() -> str:
 
 ACTIVITY_DAYS = 90  # okno wykresów aktywności z Garmina, z dzisiejszym dniem
 ACTIVITY_TABLE_ROWS = 14
+ACTIVITY_MEDIAN_DAYS = 28  # dni przed oknem wykresu, z których liczy się mediana kcal
 
 
 @dataclass
@@ -148,8 +149,11 @@ def build_card(store: Store, settings: Settings, person_id: int) -> Card:
         min_diff = GARMIN_SUGGESTION_MIN_KCAL if target.tdee_source == "garmin" else 1
         card.suggestion = None if proposal is None or abs(proposal - target.kcal) < min_diff else proposal
     today = date.today()
-    activity = store.activity_days(person_id, today - timedelta(days=ACTIVITY_DAYS - 1), today)
-    card.activity_chart = activity_chart(activity)
+    fetch_from = today - timedelta(days=ACTIVITY_DAYS - 1 + ACTIVITY_MEDIAN_DAYS)
+    activity_all = store.activity_days(person_id, fetch_from, today)
+    since = today - timedelta(days=ACTIVITY_DAYS - 1)
+    activity = [r for r in activity_all if r.day >= since]
+    card.activity_chart = activity_chart(activity, activity_all)
     with_data = [r for r in activity if r.burned_kcal is not None or r.worn_steps is not None]
     card.activity_rows = list(reversed(with_data))[:ACTIVITY_TABLE_ROWS]
     body_rows = store.body_measurements(person_id)

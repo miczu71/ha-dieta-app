@@ -141,13 +141,17 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font-sans)
 .wc-line{stroke:var(--accent);stroke-width:2.5;stroke-linejoin:round}
 .wc-t{fill:var(--muted);font:11px var(--font-mono)}
 .wc-line-alt{stroke:var(--muted);stroke-dasharray:4 3}
-.wc-bar{fill:var(--accent)}
+.wc-bar{fill:var(--muted)}
+.wc-l1{fill:var(--accent);fill-opacity:.25}
+.wc-l2{fill:var(--accent);fill-opacity:.55}
+.wc-l3{fill:var(--accent)}
+.wc-ref{fill:none;stroke:var(--ink);stroke-width:1.5;stroke-dasharray:4 3;pointer-events:none}
 .wc-bar-partial{fill:var(--macro-carb)}
 .wc-hit{fill:transparent}
 .wc-b{outline:none}
 .wc-tip{display:none;fill:var(--ink);font:20px var(--font-mono);pointer-events:none}
 .wc-b:hover .wc-tip,.wc-b:focus .wc-tip{display:block}
-.wc-b:hover .wc-bar,.wc-b:focus .wc-bar{fill:var(--ink)}
+.wc-b:hover .wc-bar,.wc-b:focus .wc-bar{fill:var(--ink);fill-opacity:1}
 .wc:has(.wc-b:hover) .wc-b:not(:hover) .wc-tip{display:none}
 .dz-row,.dz-form{display:grid;gap:var(--space-3);grid-template-columns:repeat(auto-fit,minmax(150px,1fr));align-items:end}
 .dz-form{margin-top:var(--space-3)}
@@ -276,6 +280,8 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font-sans)
 .dz-table th,.dz-table td{padding:var(--space-2) var(--space-1);border-top:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}
 .dz-table tfoot th,.dz-table tfoot td{border-top:2px solid var(--line)}
 .dz-table caption{text-align:left;padding-bottom:var(--space-2)}
+.dz-table--words{table-layout:auto}
+.dz-table--words th,.dz-table--words td{overflow-wrap:normal}
 .dz-future{color:var(--muted);opacity:.6}
 
 /* Lista zakupów i pasek kosztu (E6) */

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from statistics import median
 
 from ..store import ActivityDay, BodyRow
 
@@ -97,28 +98,85 @@ def body_chart(rows: list[BodyRow]) -> str:
     )
 
 
-def _bar_chart(bars: list[tuple[date, int, bool]], d0: date, d1: date, label: str, value: str) -> str:
-    """SVG słupkowy: (dzień, wartość, pełny); oś X po dacie ``d0``..``d1``, oś Y od zera.
+def steps_level(steps: int, goal: int | None) -> int | None:
+    """Poziom kroków wobec celu: 1 gdy <50%, 2 gdy 50–99%, 3 gdy >=100%; bez celu None (neutralny)."""
+    if not goal:
+        return None
+    if steps * 2 < goal:
+        return 1
+    if steps >= goal:
+        return 3
+    return 2
 
-    Najechanie albo stuknięcie w kolumnę dnia pokazuje dymek ``value`` (wzór z ``{}``), samym CSS.
+
+def rolling_median(rows: list[ActivityDay], window: int = 28, min_days: int = 14) -> dict[date, int]:
+    """Mediana burned_kcal z pełnych dni w oknie [d-window, d-1] dla każdego dnia d z ``rows``.
+
+    Dzień d nie wchodzi do własnej mediany. Mniej niż ``min_days`` pełnych dni z kcal → dnia brak w wyniku.
+    Mediana zaokrąglona do całych kcal.
     """
-    hi = max(v for _, v, _ in bars)
+    known = {r.day: r.burned_kcal for r in rows if r.complete and r.burned_kcal is not None}
+    out: dict[date, int] = {}
+    for d in {r.day for r in rows}:
+        vals = [known[d - timedelta(days=i)] for i in range(1, window + 1) if d - timedelta(days=i) in known]
+        if len(vals) >= min_days:
+            out[d] = round(median(vals))
+    return out
+
+
+def kcal_level(v: int, median_kcal: int | None) -> int | None:
+    """Poziom kcal wobec mediany: 1 gdy <90%, 2 gdy 90–110% włącznie, 3 gdy >110%; bez mediany None."""
+    if median_kcal is None:
+        return None
+    if v * 100 < median_kcal * 90:
+        return 1
+    if v * 100 > median_kcal * 110:
+        return 3
+    return 2
+
+
+def _bar_chart(
+    bars: list[tuple[date, int, str, str]],
+    d0: date,
+    d1: date,
+    label: str,
+    ref: list[tuple[date, int]] | None = None,
+) -> str:
+    """SVG słupkowy: (dzień, wartość, klasa słupka, tekst dymka); oś X po dacie ``d0``..``d1``, oś Y od zera.
+
+    ``ref``: opcjonalna linia odniesienia (schodkowa, po dniach z osi); przerwa w dniach = nowy podścieżka M.
+    Najechanie albo stuknięcie w kolumnę dnia pokazuje dymek, samym CSS.
+    """
+    ref = [(d, v) for d, v in (ref or []) if d0 <= d <= d1]
+    hi = max([v for _, v, _, _ in bars] + [v for _, v in ref])
     pw, ph = W - PAD_L - PAD_R, H - PAD_T - PAD_B
     slot = pw / ((d1 - d0).days + 1)
     width = min(slot * 0.8, 24.0)
 
-    def column(d: date, v: int, complete: bool) -> str:
+    def y(v: int) -> float:
+        return H - PAD_B - ph * v / (hi or 1)
+
+    def column(d: date, v: int, cls: str, tip: str) -> str:
         left = PAD_L + slot * (d - d0).days
         x = left + (slot - width) / 2
-        h = ph * v / (hi or 1)
-        cls = "wc-bar" if complete else "wc-bar wc-bar-partial"
-        tip = f"{d.strftime('%d.%m')} · {value.format(v)}" + ("" if complete else " (niepełny)")
         return (
             '<g class="wc-b" tabindex="-1">'
             f'<rect class="wc-hit" x="{left:.1f}" y="{PAD_T}" width="{slot:.1f}" height="{ph}"/>'
-            f'<rect x="{x:.1f}" y="{H - PAD_B - h:.1f}" width="{width:.1f}" height="{h:.1f}" class="{cls}"/>'
+            f'<rect x="{x:.1f}" y="{y(v):.1f}" width="{width:.1f}" '
+            f'height="{H - PAD_B - y(v):.1f}" class="{cls}"/>'
             f'<text x="{W - PAD_R}" y="-4" class="wc-tip" text-anchor="end">{tip}</text></g>'
         )
+
+    refpath = ""
+    if ref:
+        segs: list[str] = []
+        prev: date | None = None
+        for d, v in ref:
+            x0 = PAD_L + slot * (d - d0).days
+            move = "L" if prev is not None and (d - prev).days == 1 else "M"
+            segs.append(f"{move}{x0:.1f},{y(v):.1f} L{x0 + slot:.1f},{y(v):.1f}")
+            prev = d
+        refpath = f'<path d="{" ".join(segs)}" class="wc-ref" fill="none"/>'
 
     labels = (
         f'<text x="{PAD_L - 6}" y="{PAD_T + 4}" class="wc-t" text-anchor="end">{hi}</text>'
@@ -129,26 +187,85 @@ def _bar_chart(bars: list[tuple[date, int, bool]], d0: date, d1: date, label: st
     return (
         f'<svg viewBox="0 {-TIP_H} {W} {H + TIP_H}" class="wc" role="img" aria-label="{label}">'
         f'<line x1="{PAD_L}" y1="{H - PAD_B}" x2="{W - PAD_R}" y2="{H - PAD_B}" class="wc-ax"/>'
-        f"{''.join(column(*b) for b in bars)}{labels}</svg>"
+        f"{''.join(column(*b) for b in bars)}{refpath}{labels}</svg>"
     )
 
 
-def activity_chart(rows: list[ActivityDay]) -> str:
-    """Dwa wykresy słupkowe z podpisami: spalone kcal i kroki; pusty ciąg, gdy brak danych."""
-    kcal = [(r.day, r.burned_kcal, r.complete) for r in rows if r.burned_kcal is not None]
-    steps = [(r.day, r.worn_steps, r.complete) for r in rows if r.worn_steps is not None]
-    days = [b[0] for b in kcal + steps]
+def _bar(d: date, v: int, text: str, complete: bool, level: int | None) -> tuple[date, int, str, str]:
+    """Słupek dnia: niepełny bez oceny; pełny z poziomem (wc-l1..3) albo neutralny."""
+    if not complete:
+        cls = "wc-bar wc-bar-partial"
+    elif level is None:
+        cls = "wc-bar"
+    else:
+        cls = f"wc-bar wc-l{level}"
+    tip = f"{d.strftime('%d.%m')} · {text}" + ("" if complete else " (niepełny)")
+    return d, v, cls, tip
+
+
+def activity_chart(rows: list[ActivityDay], history: list[ActivityDay] | None = None) -> str:
+    """Dwa wykresy słupkowe z podpisami: spalone kcal i kroki; pusty ciąg, gdy brak danych.
+
+    ``rows``: dni wykresu. ``history``: dłuższa historia do mediany kcal (domyślnie ``rows``);
+    musi zawierać dni wykresu, bo mediana liczona jest dla dni tej listy.
+    """
+    kcal_rows = [r for r in rows if r.burned_kcal is not None]
+    steps_rows = [r for r in rows if r.worn_steps is not None]
+    days = [r.day for r in kcal_rows + steps_rows]
     if not days:
         return ""
     d0, d1 = min(days), max(days)  # wspólna oś: oba wykresy pokazują te same daty jeden pod drugim
+    medians = rolling_median(rows if history is None else history)
+
+    kcal_bars: list[tuple[date, int, str, str]] = []
+    kcal_ref: list[tuple[date, int]] = []
+    for r in kcal_rows:
+        v = r.burned_kcal
+        if v is None:
+            continue
+        med = medians.get(r.day)
+        text = f"{v} kcal"
+        if med is not None:
+            kcal_ref.append((r.day, med))
+            if r.complete:  # niepełny dzień bez oceny: sama wartość
+                text += f" ({round((v - med) * 100 / med):+d}% vs mediana)"
+        kcal_bars.append(_bar(r.day, v, text, r.complete, kcal_level(v, med)))
+
+    steps_bars: list[tuple[date, int, str, str]] = []
+    steps_ref: list[tuple[date, int]] = []
+    for r in rows:
+        if r.steps_goal:
+            steps_ref.append((r.day, r.steps_goal))
+    for r in steps_rows:
+        s = r.worn_steps
+        if s is None:
+            continue
+        goal = r.steps_goal
+        text = f"kroki {s}"
+        if goal and r.complete:  # niepełny dzień bez oceny: sama wartość
+            text += f" / cel {goal} ({round(s * 100 / goal)}%)"
+        steps_bars.append(_bar(r.day, s, text, r.complete, steps_level(s, goal)))
+
     parts = []
-    for bars, label, caption, value in (
-        (kcal, "Wykres spalonych kcal na dzień", "Spalone kcal na dzień", "{} kcal"),
-        (steps, "Wykres kroków na dzień", "Kroki na dzień", "kroki {}"),
+    for bars, ref, label, caption in (
+        (
+            kcal_bars,
+            kcal_ref,
+            "Wykres spalonych kcal na dzień",
+            "Spalone kcal na dzień (ostatnie 90 dni). Kolory: &lt;90% / 90–110% / &gt;110% mediany "
+            "z 28 poprzednich pełnych dni, linia = mediana; wyróżniony słupek: dzień niepełny.",
+        ),
+        (
+            steps_bars,
+            steps_ref,
+            "Wykres kroków na dzień",
+            "Kroki na dzień (ostatnie 90 dni). Kolory: &lt;50% / 50–99% / ≥100% celu, linia = cel dnia; "
+            "wyróżniony słupek: dzień niepełny.",
+        ),
     ):
         if bars:
             parts.append(
-                f'<div class="dz-chart">{_bar_chart(bars, d0, d1, label, value)}</div>'
-                f'<p class="dz-sub">{caption} (ostatnie 90 dni); wyróżniony słupek: dzień niepełny.</p>'
+                f'<div class="dz-chart">{_bar_chart(bars, d0, d1, label, ref)}</div>'
+                f'<p class="dz-sub">{caption}</p>'
             )
     return "".join(parts)

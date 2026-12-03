@@ -1123,6 +1123,17 @@ def test_described_ingredient_name_is_escaped(tmp_path: Path, monkeypatch: pytes
     assert "&lt;/textarea&gt;" in page.text and "<script>" not in page.text
 
 
+def test_dzis_shows_steps_goal_next_to_steps(tmp_path: Path) -> None:
+    client, store = _client(tmp_path)
+    _demo(store)
+    _link(store)
+    day = date.today()
+    row = ActivityDay(day, 2100, None, None, 4210, 30, True, None, False, 0, 4610)
+    store.upsert_activity_days(1, [row])
+    text = " ".join(client.get("/dzis").text.split())
+    assert "Spalone wg Garmina: 2100 kcal · kroki: 4210 / 4610 · aktywność: 30 min</p>" in text
+
+
 @pytest.mark.parametrize("back", [0, 3])
 def test_dzis_without_eaten_shows_burned_but_no_difference(tmp_path: Path, back: int) -> None:
     client, store = _client(tmp_path)
