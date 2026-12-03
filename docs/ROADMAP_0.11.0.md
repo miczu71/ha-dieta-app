@@ -292,3 +292,24 @@ odczytu `~/.secrets` i `.state/`.
   `relogin`); udana wysyłka bez zapisu wiersza → ponowne wysłanie (Garmin dedupuje po czasie, sonda E16d);
   błąd po przyjętym kodzie MFA wymaga logowania od nowa; błąd sieci przy MFA pokaże „zły kod”; `login()` czyta
   env `GARMINTOKENS` (w kontenerze nieustawione). Render 390 px sekcji zapisu niesprawdzony → weryfikacja na żywo.
+
+## Log (wydanie)
+- 2026-12-03: **0.11.0 WYDANA** (`9adcb20`, release opublikowany, CI zielone, 1571 testów). `simplify` (`d975787`)
+  i poprawki z recenzji (`82f46f6`): odrzucony pomiar nie blokuje kolejki, nieudane odświeżenie tokenu to
+  `relogin` tylko przy 400/401, logowanie bez tokenu DI to błąd, wysyłka planu wg ostatniego zlecenia, błędy tła
+  w Profilach, reset po przerwanym wyszukiwaniu tylko dla serii zapytań (nie dla logowania).
+- Na żywo: Supervisor 0.11.0, baza v16, kopia `dieta.db.pre-v16`; Ingress 390 px: start „Dziś”, menu w nowej
+  kolejności, `/profile` bez poziomego przewijania, wykresy i tabela Garmina, formularz zapisu; konsola 0 błędów.
+
+## Czeka (user / jutro)
+- Osoba 1: logowanie zapisu do Garmina w Profilach (MFA) → `garmin_weight_push` = liczba ważeń Zepp z 90 dni
+  (dziś 4), bez duplikatów w Garmin Connect.
+- Cookidoo: „Wyślij ponownie” nie zdejmuje odhaczonej pozycji (nazwy i odhaczone na żywo).
+- Nocny import 04.12: `last_crawl_error:cookidoo` pusty, licznik > 0. Nocny przebieg 03.12 (jeszcze 0.10.0)
+  miał w logu serię `LLM: błąd paczki (URLError)` — sprawdzić, czy się powtarza.
+
+## Świadomie zostawione (z recenzji)
+- Trasy panelu nie sprawdzają, że klient to proxy Ingress (inny add-on w sieci hassio może wołać np.
+  `/garmin-zapis/*`); dotyczy całej aplikacji sprzed 0.11.0.
+- Czekająca wysyłka planu zajmuje wątek puli na czas importu; „Wyślij teraz” w trakcie wysyłki drugiej osoby
+  prosi o ponowienie; błąd sieci przy kodzie MFA wygląda jak zły kod.
