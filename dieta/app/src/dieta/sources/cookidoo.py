@@ -47,6 +47,10 @@ class CookidooAbort(CookidooError, SourceAbort):
     """Przerwij przebieg: blokada logowania albo kolejne nieudane zapytania."""
 
 
+class CookidooQueryAbort(CookidooAbort):
+    """Przerwane po serii nieudanych zapytań (logowanie działa)."""
+
+
 class CookidooLoginBlocked(CookidooAbort):
     """Logowanie nieudane albo zablokowane na dziś — to nie jest błąd przepisu."""
 

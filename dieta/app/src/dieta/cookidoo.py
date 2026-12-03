@@ -33,6 +33,7 @@ from dieta.sources.cookidoo import (
     CookidooAbort,
     CookidooError,
     CookidooLoginBlocked,
+    CookidooQueryAbort,
     OnError,
     SearchHit,
     is_recipe_id,
@@ -254,7 +255,7 @@ class CookidooClient:
         try:
             return self._call_once(action, op)
         except CookidooAbort as exc:
-            if targeted and not isinstance(exc, CookidooLoginBlocked):
+            if targeted and isinstance(exc, CookidooQueryAbort):
                 # przerwane zapytanie celowane nie kładzie klienta: następne w przebiegu próbuje od nowa
                 self._aborted = None
                 self._failures = 0
@@ -270,7 +271,9 @@ class CookidooClient:
             self._failures += 1
             if self._failures >= MAX_FAILURES:
                 raise self._abort(
-                    CookidooAbort(f"Cookidoo: {MAX_FAILURES} nieudane zapytania z rzędu, przerwano ({kind})")
+                    CookidooQueryAbort(
+                        f"Cookidoo: {MAX_FAILURES} nieudane zapytania z rzędu, przerwano ({kind})"
+                    )
                 ) from None
             raise CookidooError(f"Cookidoo: {action} — nieudane zapytanie ({kind})") from None
         self._failures = 0

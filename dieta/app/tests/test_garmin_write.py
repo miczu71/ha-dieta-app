@@ -157,7 +157,7 @@ def test_disconnect_during_login_saves_nothing(
     svc: GarminWriteService, store: Store, fake: FakeWriteClient
 ) -> None:
     fake.on_login = lambda: svc.disconnect(1)
-    assert svc.login(1, EMAIL, PW) == "w_off"
+    assert svc.login(1, EMAIL, PW) == "w_superseded"
     assert store.garmin_write_account(1) is None
 
 
@@ -451,3 +451,62 @@ def test_secrets_never_in_logs_or_last_error(
     for secret in SECRETS:
         assert secret not in caplog.text and secret not in account.last_error
         assert secret not in repr(svc.view(1)) and secret not in repr(account)
+
+
+def test_rejected_measurement_saves_rotated_tokens_at_once(
+    store: Store, settings: Settings, fake: FakeWriteClient
+) -> None:
+    svc = GarminWriteService(store, settings, client=fake, now=Clock())
+    _measure(store, 2, 1)
+    _link(svc)
+    fake.upload_errors = [Rejected("x")]
+    svc._sleep = lambda _: svc.stop()  # zamknięcie w przerwie po odrzuceniu
+    assert svc.push_pending(1) == PushResult("stopped", 0)
+    account = store.garmin_write_account(1)
+    assert account is not None and account.tokens_json == "SYNTH-GARMIN-TOKENS-1"
+
+
+def test_unexpected_error_in_background_is_visible(
+    svc: GarminWriteService, store: Store, fake: FakeWriteClient
+) -> None:
+    _measure(store, 1)
+    _link(svc)
+
+    def boom() -> None:
+        raise KeyError("SYNTH-GARMIN-TOKENS")
+
+    fake.on_upload = boom
+    svc.run_all()
+    account = store.garmin_write_account(1)
+    assert account is not None and account.last_error == "nieoczekiwany błąd (KeyError)"
+
+
+def test_open_failure_is_recorded(
+    svc: GarminWriteService, store: Store, fake: FakeWriteClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _measure(store, 1)
+    _link(svc)
+
+    def broken(tokens: str) -> None:
+        raise WriteError("x")
+
+    monkeypatch.setattr(fake, "open", broken)
+    assert svc.push_pending(1) == PushResult("error", 0)
+    account = store.garmin_write_account(1)
+    assert account is not None and account.last_error is not None
+    assert len(store.garmin_pending_weights(1, 0)) == 1
+
+
+def test_disconnect_during_mfa_saves_nothing(
+    svc: GarminWriteService, store: Store, fake: FakeWriteClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake.mfa = True
+    svc.login(1, EMAIL, PW)
+
+    def resume(challenge: object, code: str) -> str:
+        svc.disconnect(1)
+        return TOKENS
+
+    monkeypatch.setattr(fake, "resume", resume)
+    assert svc.mfa(1, "123456") == "w_expired"
+    assert store.garmin_write_account(1) is None

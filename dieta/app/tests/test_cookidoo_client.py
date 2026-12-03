@@ -21,6 +21,7 @@ from dieta.cookidoo import (
     CookidooClient,
     CookidooError,
     CookidooLoginBlocked,
+    CookidooQueryAbort,
     default_api,
 )
 from dieta.fetcher import FetchError
@@ -613,15 +614,28 @@ def test_forgotten_account_drops_its_token(store: Store, keep: str | None, left:
 
 
 def test_aborted_targeted_search_does_not_stick(store: Store) -> None:
-    # zwykły abort (503 przy logowaniu) z zapytania celowanego nie blokuje kolejnych zapytań przebiegu
+    # seria nieudanych zapytań celowanych nie blokuje kolejnych zapytań przebiegu
+    fake = Fake()
+    fake.query_errors = [RuntimeError("503")] * 3
+    with _client(store, fake) as client:
+        for _ in range(2):
+            with pytest.raises(CookidooError):
+                client.search("ryż", 0, ratings="4,5")
+        with pytest.raises(CookidooQueryAbort):
+            client.search("ryż", 0, ratings="4,5")
+        assert client.details("r1") == {"id": "r1", "name": "Zupa A"}
+
+
+def test_aborted_targeted_login_stays_sticky(store: Store) -> None:
+    # 503 przy logowaniu: w tym przebiegu bez drugiej próby logowania
     fake = Fake()
     fake.login_errors = [CookidooParseException("503 Service Unavailable")]
     with _client(store, fake) as client:
-        with pytest.raises(CookidooAbort) as aborted:
+        with pytest.raises(CookidooAbort):
             client.search("ryż", 0, ratings="4,5")
-        assert not isinstance(aborted.value, CookidooLoginBlocked)
-        assert client.details("r1") == {"id": "r1", "name": "Zupa A"}
-    assert fake.calls == ["login", "login", "details:r1"]
+        with pytest.raises(CookidooAbort):
+            client.details("r1")
+    assert fake.calls == ["login"]
 
 
 def test_aborted_plain_search_stays_sticky(store: Store) -> None:

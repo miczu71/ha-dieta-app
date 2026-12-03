@@ -31,15 +31,16 @@ BANNERS: dict[str, tuple[str, str]] = {
     "w_ok": ("status", "Zalogowano. Wysyłka ważeń ruszyła w tle (zaległe mogą iść kilkanaście minut)."),
     "w_mfa": ("status", "Garmin wymaga kodu weryfikacyjnego — wpisz go poniżej (ważny 10 minut)."),
     "w_bad_login": ("alert", "Garmin odrzucił e-mail lub hasło."),
-    "w_bad_code": ("alert", "Garmin odrzucił kod. Spróbuj ponownie."),
+    "w_bad_code": ("alert", "Nie udało się potwierdzić kodu. Spróbuj ponownie albo zaloguj się od początku."),
     "w_expired": ("alert", "Logowanie wygasło. Zaloguj się od początku."),
     "w_rate": ("alert", "Garmin ogranicza liczbę prób. Spróbuj później."),
     "w_error": ("alert", "Nie udało się połączyć z Garminem. Spróbuj później."),
     "w_sending": ("status", "Wysyłka ważeń ruszyła w tle."),
-    "w_busy": ("status", "Wysyłka już trwa. Pozostałe ważenia pójdą w kolejnym przebiegu."),
+    "w_busy": ("status", "Trwa inna wysyłka. Spróbuj ponownie, gdy się skończy."),
     "w_relogin": ("alert", "Zaloguj się ponownie, aby wysyłać ważenia."),
     "w_not_connected": ("alert", "Zapis do Garmina nie jest połączony."),
     "w_off": ("status", "Zapis do Garmina odłączony, tokeny usunięte."),
+    "w_superseded": ("status", "Ta próba logowania została przerwana (nowsza próba albo odłączenie)."),
 }
 
 

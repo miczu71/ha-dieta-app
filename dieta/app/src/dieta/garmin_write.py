@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -185,7 +186,7 @@ class GarminWriteService:
             return self._login_failure(person_id, exc, "w_bad_login")
         with self._state_lock:
             if self._generation[person_id] != generation:
-                return "w_off"
+                return "w_superseded"
             if isinstance(result, MfaChallenge):
                 self._pending[person_id] = _Pending(result, self._now() + MFA_TTL_S)
                 return "w_mfa"
@@ -260,6 +261,10 @@ class GarminWriteService:
                 fresh = session.tokens()
             except Rejected as exc:
                 rejected = exc  # jeden zły pomiar nie blokuje nowszych; zostaje w kolejce
+                fresh = self._tokens_of(session.tokens, tokens)  # mogły się już obrócić
+                if self._fail(person_id, tokens, fresh, exc, sent).code == "not_connected":
+                    return PushResult("not_connected", sent)
+                tokens = fresh
                 continue
             except GarminWriteError as exc:
                 return self._fail(person_id, tokens, self._tokens_of(session.tokens, tokens), exc, sent)
@@ -326,8 +331,27 @@ class GarminWriteService:
     def _guarded(self, person_id: int, *, wait: bool = False) -> None:
         try:
             self.push_and_notify(person_id, wait=wait)
-        except Exception as exc:  # noqa: BLE001 — tło nie ginie po cichu; w logu tylko typ (bez tokenów)
-            log.warning("garmin zapis: osoba %s → %s", person_id, type(exc).__name__)
+        except Exception as exc:  # noqa: BLE001 — tło nie ginie po cichu; bez treści wyjątku (tokeny)
+            frames = " <- ".join(
+                f"{f.filename}:{f.lineno} {f.name}" for f in reversed(traceback.extract_tb(exc.__traceback__))
+            )
+            log.error("garmin zapis: osoba %s → %s\n%s", person_id, type(exc).__name__, frames)
+            self._record_unexpected(person_id, type(exc).__name__)
+
+    def _record_unexpected(self, person_id: int, kind: str) -> None:
+        """Błąd widoczny też w Profilach; nieudany zapis (np. zablokowana baza) tylko w logu."""
+        try:
+            account = self._store.garmin_write_account(person_id)
+            if account is not None:
+                self._store.set_garmin_write_result(
+                    person_id,
+                    expected_tokens=account.tokens_json,
+                    tokens=account.tokens_json,
+                    status=account.status,
+                    last_error=f"nieoczekiwany błąd ({kind})",
+                )
+        except Exception as exc:  # noqa: BLE001
+            log.error("garmin zapis: nie zapisano błędu osoby %s (%s)", person_id, type(exc).__name__)
 
     def run_all(self) -> None:
         for person_id in PERSON_IDS:

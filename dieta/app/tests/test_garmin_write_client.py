@@ -2,6 +2,7 @@
 
 import json
 import logging
+import struct
 from datetime import datetime
 from typing import Any
 
@@ -19,6 +20,7 @@ from dieta.garmin_write_client import (
     GarminWriteClient,
     MfaChallenge,
     RateLimited,
+    Rejected,
     WriteError,
 )
 
@@ -64,6 +66,17 @@ class _Inner:
     def __init__(self, lib: "FakeLib") -> None:
         self.lib = lib
 
+    @property
+    def di_token(self) -> str | None:
+        return self.lib.di_token
+
+    def _token_expires_soon(self) -> bool:
+        return self.lib.refresh_error is not None
+
+    def _refresh_di_token(self) -> None:
+        assert self.lib.refresh_error is not None
+        raise self.lib.refresh_error
+
     def dumps(self) -> str:
         return self.lib.tokens
 
@@ -80,6 +93,8 @@ class FakeLib:
         self.login_result: tuple[str | None, Any] = (None, None)
         self.reply: Any = {"detailedImportResult": {"successes": [1], "failures": []}}
         self.tokens = "SYNTH-TOKENS"
+        self.di_token: str | None = "SYNTH-DI"
+        self.refresh_error: Exception | None = None
         self.client = _Inner(self)
         self.password: str | None = None
 
@@ -168,7 +183,46 @@ def test_import_failures_are_write_error() -> None:
     lib.reply = {"detailedImportResult": {"failures": [{"messages": [LEAK]}]}}
     with pytest.raises(WriteError) as info:
         GarminWriteClient(lib).open("SAVED").upload(WHEN, {"weight": 80.0})
+    assert type(info.value) is Rejected
     assert LEAK not in str(info.value)
+
+
+@pytest.mark.parametrize("raised", [_http(400), _http(409), _http(422), struct.error(LEAK)])
+def test_file_errors_reject_only_that_measurement(raised: Exception) -> None:
+    lib = FakeLib()
+    session = GarminWriteClient(lib).open("SAVED")
+    lib.error = raised
+    with pytest.raises(Rejected) as info:
+        session.upload(WHEN, {"weight": 80.0})
+    assert LEAK not in str(info.value)
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"), [(400, AuthFailed), (401, AuthFailed), (429, RateLimited), (503, WriteError)]
+)
+def test_failed_token_refresh_is_relogin_only_when_token_rejected(
+    status: int, expected: type[Exception]
+) -> None:
+    lib = FakeLib()
+    session = GarminWriteClient(lib).open("SAVED")
+    lib.refresh_error = GarminConnectAuthenticationError(f"DI token refresh failed: {status}")
+    with pytest.raises(expected) as info:
+        session.upload(WHEN, {"weight": 80.0})
+    assert type(info.value) is expected
+    assert not [c for c in lib.calls if c[0] == "add"]
+
+
+def test_login_without_di_token_is_an_error() -> None:
+    lib = FakeLib()
+    lib.di_token = None
+    with pytest.raises(WriteError):
+        GarminWriteClient(lib).login("a@b.test", "pw")
+
+
+def test_unreadable_tokens_require_new_login() -> None:
+    tokens = json.dumps({"di_token": None})
+    with pytest.raises(AuthFailed):
+        GarminWriteClient(Garmin).open(tokens)
 
 
 def test_real_library_encodes_all_fields_and_loads_tokens() -> None:

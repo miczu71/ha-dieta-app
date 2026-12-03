@@ -7,6 +7,7 @@ naszego wyjątku to tylko typ i status HTTP, bez łańcucha przyczyn. Logger bib
 from __future__ import annotations
 
 import logging
+import struct
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -17,6 +18,7 @@ logging.getLogger("garminconnect").setLevel(logging.CRITICAL + 1)
 
 _AUTH_STATUSES = (401, 403)
 _RATE_STATUSES = (427, 429)  # 427: niestandardowa blokada logowania Garmina
+_FILE_STATUSES = (400, 409, 412, 413, 422)  # przy wysyłce: odrzucony ten konkretny plik
 
 
 class GarminWriteError(Exception):
@@ -71,10 +73,48 @@ def _map(exc: Exception) -> GarminWriteError:
     return WriteError(text)
 
 
-def _call[T](operation: Callable[[], T]) -> T:
+def _map_upload(exc: Exception) -> GarminWriteError:
+    """Jak ``_map``, ale błąd dotyczący samego pomiaru (status albo kodowanie FIT) to ``Rejected``."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    mapped = _map(exc)
+    if status in _FILE_STATUSES or isinstance(exc, (struct.error, OverflowError)):
+        return Rejected(str(mapped))
+    return mapped
+
+
+def _call[T](operation: Callable[[], T], mapper: Callable[[Exception], GarminWriteError] = _map) -> T:
     try:
         return operation()
+    except GarminWriteError:
+        raise
     except Exception as exc:  # noqa: BLE001 — także surowe wyjątki ``requests``
+        raise mapper(exc) from None
+
+
+def _dump_tokens(api: Any) -> str:
+    """Tokeny po logowaniu; bez tokenu DI (zapasowe logowanie samym ciasteczkiem) nie da się wysyłać."""
+    if not api.client.di_token:
+        raise WriteError("logowanie bez tokenu DI")
+    return str(api.client.dumps())
+
+
+def _refresh_expiring(api: Any) -> None:
+    """Odświeża wygasający token jawnie (prywatne API przypiętej wersji 0.3.21).
+
+    Biblioteka połyka błąd odświeżania i idzie dalej ze starym tokenem, więc 429 albo brak sieci wyglądałyby
+    jak odrzucone logowanie. Tylko 400/401 z odświeżania oznacza, że trzeba zalogować się od nowa.
+    """
+    if not api.client._token_expires_soon():
+        return
+    try:
+        api.client._refresh_di_token()
+    except GarminConnectAuthenticationError as exc:
+        status = str(exc).rsplit(" ", 1)[-1]  # "DI token refresh failed: <status>"
+        if status in ("400", "401") or not status.isdigit():
+            raise AuthFailed(f"odświeżenie tokenu ({type(exc).__name__})") from None
+        kind = RateLimited if int(status) in _RATE_STATUSES else WriteError
+        raise kind(f"odświeżenie tokenu (http {status})") from None
+    except Exception as exc:  # noqa: BLE001
         raise _map(exc) from None
 
 
@@ -83,7 +123,8 @@ class _Session:
         self._api = api
 
     def upload(self, when: str, fields: Mapping[str, float | None]) -> None:
-        reply = _call(lambda: self._api.add_body_composition(when, **fields))
+        _refresh_expiring(self._api)
+        reply = _call(lambda: self._api.add_body_composition(when, **fields), _map_upload)
         detail = reply.get("detailedImportResult") if isinstance(reply, dict) else None
         if isinstance(detail, dict) and detail.get("failures"):
             raise Rejected("odrzucony plik (detailedImportResult.failures)")
@@ -103,14 +144,14 @@ class GarminWriteClient:
             api.password = None  # instancja może czekać na kod MFA: bez hasła w pamięci
             if status == "needs_mfa":
                 return MfaChallenge(api, state)
-            return str(api.client.dumps())
+            return _dump_tokens(api)
 
         return _call(run)
 
     def resume(self, challenge: MfaChallenge, code: str) -> str:
         def run() -> str:
             challenge.api.resume_login(challenge.state, code)
-            return str(challenge.api.client.dumps())
+            return _dump_tokens(challenge.api)
 
         return _call(run)
 
@@ -119,7 +160,10 @@ class GarminWriteClient:
             # Celowo nie ``api.login(tokens)``: błąd sieci przy odświeżaniu wygląda tam jak złe hasło
             # i robi dodatkowe zapytania o profil.
             api = self._factory()
-            api.client.loads(tokens_json)
+            try:
+                api.client.loads(tokens_json)
+            except Exception as exc:  # noqa: BLE001 — nieczytelne tokeny: pomoże tylko nowe logowanie
+                raise AuthFailed(f"nieczytelne tokeny ({type(exc).__name__})") from None
             return _Session(api)
 
         return _call(run)

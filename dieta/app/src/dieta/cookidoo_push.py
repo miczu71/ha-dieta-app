@@ -83,6 +83,7 @@ class CookidooPusher:
         self._cloud_lock = cloud_lock or threading.Lock()
         self._pending_lock = threading.Lock()  # osobny: ``submit`` nie czeka na trwający sync
         self._pending: Counter[date] = Counter()
+        self._wanted: dict[date, bool] = {}  # ostatnie zlecenie tygodnia; kolejność wątków nie jest FIFO
 
     @property
     def enabled(self) -> bool:
@@ -94,10 +95,11 @@ class CookidooPusher:
             return lambda: None
         with self._pending_lock:
             self._pending[week] += 1
+            self._wanted[week] = push
 
         def run() -> None:
             try:
-                self.sync(week, push=push)
+                self.sync(week, push=push, latest=True)
             finally:
                 with self._pending_lock:
                     self._pending[week] -= 1
@@ -131,15 +133,19 @@ class CookidooPusher:
             return PushStatus("ok" if self._pushes(week) else "empty")
         return None if is_past_week(week, today) else PushStatus("pending")
 
-    def sync(self, week: date, *, push: bool) -> None:
+    def sync(self, week: date, *, push: bool, latest: bool = False) -> None:
         """Uzgadnia nasze wpisy tygodnia z planem (``push``, plan zatwierdzony) albo je usuwa. Nie rzuca.
 
-        Czeka, aż zwolni się ``cloud_lock`` (np. trwa import katalogu).
+        Czeka, aż zwolni się ``cloud_lock`` (np. trwa import katalogu). ``latest``: po doczekaniu się
+        obowiązuje ostatnie zlecenie z ``submit``, nie to, z którym wątek wystartował.
         """
         if not self.enabled:
             return
         key = week.isoformat()
         with self._lock, self._cloud_lock:
+            if latest:
+                with self._pending_lock:
+                    push = self._wanted[week]
             try:
                 signature = self._sync(week, push)
             except CookidooError as exc:  # komunikat bezpieczny (bez sekretów)

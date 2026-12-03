@@ -609,3 +609,16 @@ def test_sync_waits_for_busy_cloud_lock(tmp_path: Path) -> None:
     assert not thread.is_alive()
     assert _state(pusher) == "ok" and list(cloud.stored.values()) == [RICE]
     assert lock.acquire(blocking=False)
+
+
+def test_queued_syncs_follow_the_latest_request_regardless_of_order(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    store, cloud = Store(settings.db_path), FakeCloud()
+    pusher = CookidooPusher(store, settings, cloud, today=lambda: TODAY)
+    _standard(store)
+    first = pusher.submit(WEEK, push=True)
+    undo = pusher.submit(WEEK, push=False)
+    again = pusher.submit(WEEK, push=True)
+    for run in (first, again, undo):  # cofnięcie startuje ostatnie
+        run()
+    assert _state(pusher) == "ok" and list(cloud.stored.values()) == [RICE]
