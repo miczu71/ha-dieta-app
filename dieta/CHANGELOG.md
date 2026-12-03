@@ -1,5 +1,14 @@
 # Dziennik zmian
 
+## 0.11.0 — start na „Dziś”, historia Garmina, zapis ważeń do Garmin Connect
+
+- Panel otwiera się na „Dziś”; menu: Dziś, Plan, Lista, Bilans, Co kupujemy, Katalog, Profile. Formularz ręcznej wagi jest zwinięty.
+- Profile: wykresy spalonych kcal i kroków z 90 dni oraz tabela ostatnich 14 dni z Garmina. Mięśnie z Zepp to kilogramy — pokazywane jako % wagi (i kg).
+- „Zapis ważeń do Garmina”: logowanie e-mailem i hasłem (z kodem MFA), hasło nie jest zapisywane. Nowe ważenia z Zepp i ostatnie 90 dni trafiają do Garmin Connect (nieoficjalne API). Po wygaśnięciu logowania przychodzi jedno powiadomienie.
+- Cookidoo: ponowna wysyłka zmienia tylko to, co trzeba (odhaczone pozycje zostają), czeka na trwający import; plan można edytować w trakcie importu.
+- Poprawki: błąd wyszukiwania celowanego nie kasuje importu, tytuł wpisu bierze nazwę szablonu tylko po „Wczytaj”, szukanie wartości odżywczych ma limit czasu.
+- Migracja bazy v16 (kopia `dieta.db.pre-v16` przed migracją).
+
 ## 0.10.0 — kolejność dnia, szukanie w Cookidoo, szybszy Plan
 
 - Zakładka Plan otwiera się wielokrotnie szybciej (wsadowe odczyty z bazy i pamięć danych o składnikach).
