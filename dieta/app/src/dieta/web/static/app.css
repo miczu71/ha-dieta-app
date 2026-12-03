@@ -142,8 +142,8 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font-sans)
 .wc-t{fill:var(--muted);font:11px var(--font-mono)}
 .wc-line-alt{stroke:var(--muted);stroke-dasharray:4 3}
 .wc-bar{fill:var(--muted)}
-.wc-l1{fill:var(--accent);fill-opacity:.25}
-.wc-l2{fill:var(--accent);fill-opacity:.55}
+.wc-l1{fill:var(--accent);fill-opacity:.4}
+.wc-l2{fill:var(--accent);fill-opacity:.68}
 .wc-l3{fill:var(--accent)}
 .wc-ref{fill:none;stroke:var(--ink);stroke-width:1.5;stroke-dasharray:4 3;pointer-events:none}
 .wc-bar-partial{fill:var(--macro-carb)}

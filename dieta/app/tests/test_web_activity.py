@@ -292,6 +292,19 @@ def test_steps_levels_and_goal_tooltips() -> None:
     assert _tips(steps)[3] == "17.11 · kroki 1000"
 
 
+def test_tooltip_percent_never_contradicts_level_at_boundary() -> None:
+    _, steps = _svgs(activity_chart([_day(DAY, 2400, 4599, goal=4600)]))
+    assert _tips(steps) == ["20.11 · kroki 4599 / cel 4600 (99%)"]
+    for value, tip in ((2201, "+11%"), (1799, "-11%"), (2200, "+10%"), (1800, "-10%")):
+        kcal, _ = _svgs(_chart_with_history([_day(DAY, value)]))
+        assert _tips(kcal) == [f"20.11 · {value} kcal ({tip} vs mediana)"]
+
+
+def test_captions_explain_neutral_bars() -> None:
+    html = activity_chart([_day(DAY, 2000, 5000)])
+    assert "szary: brak mediany" in html and "szary: brak celu" in html
+
+
 def test_steps_goal_line_is_stepwise_and_breaks_on_gaps() -> None:
     contiguous = [_day(DAY - timedelta(days=i), 2400, 5000, goal=4600) for i in (2, 1, 0)]
     _, steps = _svgs(activity_chart(contiguous))

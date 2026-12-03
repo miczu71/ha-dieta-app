@@ -142,6 +142,17 @@ def kcal_level(v: int, median_kcal: int | None) -> int | None:
     return 2
 
 
+def _kcal_diff_pct(v: int, median_kcal: int) -> int:
+    """Odchylenie od mediany w %, zaokrąglone tak, by nie przeczyło progom z ``kcal_level``."""
+    pct = round((v - median_kcal) * 100 / median_kcal)
+    level = kcal_level(v, median_kcal)
+    if level == 1:
+        return min(pct, -11)
+    if level == 3:
+        return max(pct, 11)
+    return max(-10, min(pct, 10))
+
+
 def _bar_chart(
     bars: list[Bar],
     d0: date,
@@ -228,13 +239,13 @@ def activity_chart(history: list[ActivityDay], since: date | None = None) -> str
             if med is not None:
                 kcal_ref.append((r.day, med))
                 if r.complete:  # niepełny dzień bez oceny: sama wartość
-                    text += f" ({round((v - med) * 100 / med):+d}% vs mediana)"
+                    text += f" ({_kcal_diff_pct(v, med):+d}% vs mediana)"
             kcal_bars.append(_bar(r.day, v, text, r.complete, kcal_level(v, med)))
         if (steps := r.worn_steps) is not None:
             goal = r.steps_goal
             text = f"kroki {steps}"
             if goal and r.complete:
-                text += f" / cel {goal} ({round(steps * 100 / goal)}%)"
+                text += f" / cel {goal} ({steps * 100 // goal}%)"  # w dół: 100% = cel osiągnięty
             steps_bars.append(_bar(r.day, steps, text, r.complete, steps_level(steps, goal)))
     days = [b[0] for b in kcal_bars + steps_bars]
     if not days:
@@ -250,7 +261,7 @@ def activity_chart(history: list[ActivityDay], since: date | None = None) -> str
             "Wykres spalonych kcal na dzień",
             f"Spalone kcal na dzień (ostatnie {ACTIVITY_DAYS} dni). "
             f"Kolory: &lt;90% / 90–110% / &gt;110% mediany z {MEDIAN_DAYS} poprzednich pełnych dni, "
-            "linia = mediana; wyróżniony słupek: dzień niepełny.",
+            "linia = mediana; szary: brak mediany; wyróżniony słupek: dzień niepełny.",
         ),
         (
             steps_bars,
@@ -258,7 +269,7 @@ def activity_chart(history: list[ActivityDay], since: date | None = None) -> str
             "Wykres kroków na dzień",
             f"Kroki na dzień (ostatnie {ACTIVITY_DAYS} dni). "
             "Kolory: &lt;50% / 50–99% / ≥100% celu, linia = cel dnia; "
-            "wyróżniony słupek: dzień niepełny.",
+            "szary: brak celu; wyróżniony słupek: dzień niepełny.",
         ),
     ):
         if bars:
