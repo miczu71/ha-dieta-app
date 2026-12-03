@@ -1,4 +1,4 @@
-"""Wspólne dla sekcji kont (Zepp, Garmin): baner z parametrów zapytania i powrót na stronę główną."""
+"""Wspólne dla sekcji kont (Zepp, Garmin): baner z parametrów zapytania i powrót na stronę Profili."""
 
 from __future__ import annotations
 
@@ -28,9 +28,9 @@ def banner(banners: Banners, ok_count_text: str, code: str, n: str, pid: str) ->
 
 def redirect(section: str, person_id: int, code: str, n: int | None) -> RedirectResponse:
     # Adres względny od katalogu POST-a (/<sekcja>/<id>/): dwa segmenty w górę =
-    # strona główna (też pod Ingress).
+    # strona Profili (też pod Ingress).
     query = {section: code}
     if n is not None:
         query["n"] = str(n)
     query["p"] = str(person_id)
-    return RedirectResponse("../../?" + urlencode(query), status_code=303)
+    return RedirectResponse("../../profile?" + urlencode(query), status_code=303)

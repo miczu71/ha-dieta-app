@@ -1285,3 +1285,67 @@ def _title_and_id(store: Store, slot: str) -> tuple[str, int | None]:
         return snack.title, snack.id
     [entry] = [e for e in store.meal_log(today, today) if e.slot == slot]
     return entry.title, None
+
+
+def test_loaded_template_names_the_entry(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    today = date.today()
+    _save_template(client, "Jajecznica", *EGGS)
+    (template,) = store.own_meals()
+    url = f"/wpis?dzien={today.isoformat()}&osoba=1&slot=breakfast&szablon={template.id}"
+    form = _fields(client.get(url))
+    assert form["wczytany_szablon"] == "Jajecznica"
+    _check_and_save(client, form)
+    (row,) = store.meal_log(today, today)
+    assert row.title == "Jajecznica"
+
+
+def test_loaded_template_name_ignores_case(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    today = date.today()
+    _save_template(client, "Jajecznica", *EGGS)
+    (template,) = store.own_meals()
+    form = _fields(
+        client.get(f"/wpis?dzien={today.isoformat()}&osoba=1&slot=breakfast&szablon={template.id}")
+    )
+    _check_and_save(client, form | {"nazwa_szablonu": "  JAJECZNICA "})
+    (row,) = store.meal_log(today, today)
+    assert row.title == "Jajecznica"
+
+
+def test_renamed_loaded_template_gets_automatic_title(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    today = date.today()
+    _save_template(client, "Jajecznica", *EGGS)
+    (template,) = store.own_meals()
+    form = _fields(
+        client.get(f"/wpis?dzien={today.isoformat()}&osoba=1&slot=breakfast&szablon={template.id}")
+    )
+    _check_and_save(client, form | {"nazwa_szablonu": "Inna"})
+    (row,) = store.meal_log(today, today)
+    assert row.title != "Jajecznica"
+
+
+def test_typed_existing_template_name_gets_automatic_title(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    today = date.today()
+    _save_template(client, "Jajecznica", *EGGS)
+    data = _rows(_open(client, "breakfast"), *EGGS) | {"nazwa_szablonu": "Jajecznica"}
+    _check_and_save(client, data)
+    (row,) = store.meal_log(today, today)
+    assert row.title != "Jajecznica"
+
+
+def test_saved_template_becomes_loaded_name(tmp_path: Path) -> None:
+    client, _ = _own_client(tmp_path)
+    page = _save_template(client, "Moja jajecznica", *EGGS)
+    assert _fields(page)["wczytany_szablon"] == "Moja jajecznica"
+
+
+def test_failed_template_entry_names_template(tmp_path: Path) -> None:
+    client, store = _own_client(tmp_path)
+    _exact_row(store)  # wartości są, wagi sztuki brak
+    store.save_own_meal("Bez wagi", "breakfast", [TemplateItem("xyzzy", 2, "szt")])
+    (template,) = store.own_meals()
+    page = _apply(client, template.id, mnoznik="3")
+    assert "Nic nie zapisano (szablon „Bez wagi”). " in page.text

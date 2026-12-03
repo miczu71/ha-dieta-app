@@ -172,7 +172,7 @@ def test_queue_includes_recipe_ingredients_and_meta(tmp_path: Path) -> None:
     store.set_mapping("ing:zagadka", "pending", None, None, "zagadka")
     text = client.get("/kupujemy/zatwierdz").text
     assert "Dziwne danie" in text and "zagadka" in text
-    assert client.get("/").text.count("dz-chip dz-num") == 0  # profil bez licznika
+    assert client.get("/profile").text.count("dz-chip dz-num") == 0  # profil bez licznika
     assert ">2<" in client.get("/katalog?prog=0").text  # licznik w nawigacji
 
     r = client.post(

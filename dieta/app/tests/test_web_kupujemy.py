@@ -93,7 +93,7 @@ def test_review_queue_contents(tmp_path: Path) -> None:
     client, _ = _client(tmp_path)
     page = client.get("/kupujemy/zatwierdz")
     assert "tajemniczy wyrób" in page.text and "brakuje trwałości" in page.text
-    assert 'href="../kupujemy"' in page.text and 'href="../"' in page.text
+    assert 'href="../kupujemy"' in page.text and 'href="../profile"' in page.text
 
 
 def test_approve_and_exclude(tmp_path: Path) -> None:
@@ -129,7 +129,7 @@ def test_invalid_decisions_change_nothing(tmp_path: Path) -> None:
 
 def test_profile_page_has_nav(tmp_path: Path) -> None:
     client, _ = _client(tmp_path)
-    r = client.get("/")
+    r = client.get("/profile")
     assert 'href="kupujemy"' in r.text and "Profile" in r.text
 
 
@@ -146,7 +146,7 @@ def test_static_links_resolve_from_every_page(tmp_path: Path) -> None:
     _seed(store)
     assert 'href="../static/app.css' in client.get("/kupujemy/zatwierdz").text
     assert 'href="static/app.css' in client.get("/kupujemy").text
-    assert 'href="static/app.css' in client.get("/").text
+    assert 'href="static/app.css' in client.get("/profile").text
 
 
 def test_review_form_requires_choosing_durability(tmp_path: Path) -> None:

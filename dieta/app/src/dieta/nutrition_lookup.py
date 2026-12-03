@@ -341,12 +341,21 @@ def fill_ingredient_nutrition(
     off: OffClient | None,
     ask: AskFn | None,
     save: Callable[[int, NutritionValue], None],
+    *,
+    deadline_s: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> LookupCounts:
-    """Kaskada dla składników bez wpisu; zapisuje przez ``save``. Bez wpisu zostają awarie i braki."""
+    """Kaskada dla składników bez wpisu; zapisuje przez ``save``. Bez wpisu zostają awarie i braki.
+
+    ``deadline_s`` (None = bez limitu) to limit czasu od startu: po nim pozostałe składniki pomijają OFF
+    i idą od razu do LLM.
+    """
+    started = clock()
     counts = LookupCounts()
     for_llm: list[tuple[int, str]] = []
     off_queries = 0
     over_limit = 0
+    over_deadline = 0
     off_failures = 0  # kolejne awarie OFF; po OFF_MAX_FAILURES wyłącznik do końca przebiegu
     off_tripped = False
     for ingredient_id, name in ingredients:
@@ -355,7 +364,10 @@ def fill_ingredient_nutrition(
             save(ingredient_id, value)
             counts.table += 1
             continue
-        if off is not None and off_queries >= OFF_MAX_PER_RUN:
+        late = deadline_s is not None and clock() - started >= deadline_s
+        if off is not None and late:
+            over_deadline += 1
+        elif off is not None and off_queries >= OFF_MAX_PER_RUN:
             over_limit += 1
         elif off is not None and not off_tripped:
             off_queries += 1
@@ -387,6 +399,8 @@ def fill_ingredient_nutrition(
             over_limit,
             OFF_MAX_PER_RUN,
         )
+    if over_deadline:
+        log.info("Wartości odżywcze: %d składników pominęło OFF z powodu limitu czasu", over_deadline)
     if for_llm and ask is not None:
         answers = lookup_llm([n for _, n in for_llm], ask)
         for ingredient_id, name in for_llm:

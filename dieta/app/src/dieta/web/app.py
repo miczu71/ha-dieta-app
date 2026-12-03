@@ -235,6 +235,10 @@ def create_app(
         return {"status": "ok"}
 
     @app.get("/")
+    async def home() -> Response:
+        return RedirectResponse("dzis", status_code=303)
+
+    @app.get("/profile")
     async def index(
         request: Request,
         error: str = "",
@@ -280,8 +284,10 @@ def create_app(
 
     def _back(error: str = "", up: int = 1) -> RedirectResponse:
         # Adres względny liczony od URL-a POST-a (``up`` = liczba segmentów katalogów w ścieżce POST-a):
-        # działa pod prefiksem Ingress (/api/hassio_ingress/<token>/) i prowadzi na stronę główną.
-        return RedirectResponse("../" * up + (f"?error={error}" if error else ""), status_code=303)
+        # działa pod prefiksem Ingress (/api/hassio_ingress/<token>/) i prowadzi na stronę Profili.
+        return RedirectResponse(
+            "../" * up + "profile" + (f"?error={error}" if error else ""), status_code=303
+        )
 
     @app.post("/person/{person_id}/name")
     async def save_name(person_id: int, name: str = Form("")) -> Response:

@@ -1,6 +1,6 @@
 """Trasy „Konto Zepp” (łączenie, kod e-mail, wybór członka, synchronizacja, rozłączenie).
 
-Każda trasa to POST + redirect 303 na stronę główną z ``?zepp=<kod>[&n=<liczba>]&p=<osoba>``. Hasło,
+Każda trasa to POST + redirect 303 na stronę Profili z ``?zepp=<kod>[&n=<liczba>]&p=<osoba>``. Hasło,
 e-mail, kod ani tokeny nie trafiają do adresów ani do odpowiedzi. Sieć idzie w wątku (``to_thread``).
 """
 

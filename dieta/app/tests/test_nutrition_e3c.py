@@ -977,3 +977,49 @@ def test_off_circuit_breaker_after_three_failures(caplog: pytest.LogCaptureFixtu
     assert len(calls) == 3 and counts.llm == 6
     assert caplog.text.count("OFF niedostępny, pomijam do końca przebiegu") == 1
     assert caplog.text.count("Open Food Facts zawiódł") == 2
+
+
+def test_deadline_sends_rest_to_llm_without_off() -> None:
+    now = [0.0]
+    queried: list[str] = []
+
+    def fetch(url: str) -> str:
+        queried.append(url)
+        now[0] += 15.0  # każde zapytanie OFF trwa 15 s
+        return _off_payload([])
+
+    ask = _llm({"xa": GOOD, "xb": GOOD, "xc": GOOD})
+    saved: dict[int, str] = {}
+    counts = fill_ingredient_nutrition(
+        [(1, "xa"), (2, "xb"), (3, "xc")],
+        SEED,
+        OffClient(fetch, sleep=lambda s: None),
+        ask,
+        lambda i, v: saved.__setitem__(i, v.source),
+        deadline_s=20,
+        clock=lambda: now[0],
+    )
+    assert len(queried) == 2  # po 30 s od startu trzeci składnik pomija OFF
+    assert ask.calls == [["xa", "xb", "xc"]]  # type: ignore[attr-defined]
+    assert saved == {1: "llm", 2: "llm", 3: "llm"}
+    assert (counts.off, counts.llm) == (0, 3)
+
+
+def test_without_deadline_every_ingredient_asks_off() -> None:
+    now = [0.0]
+    queried: list[str] = []
+
+    def fetch(url: str) -> str:
+        queried.append(url)
+        now[0] += 15.0
+        return _off_payload([])
+
+    fill_ingredient_nutrition(
+        [(1, "xa"), (2, "xb"), (3, "xc")],
+        SEED,
+        OffClient(fetch, sleep=lambda s: None),
+        _llm({"xa": GOOD, "xb": GOOD, "xc": GOOD}),
+        lambda i, v: None,
+        clock=lambda: now[0],
+    )
+    assert len(queried) == 3

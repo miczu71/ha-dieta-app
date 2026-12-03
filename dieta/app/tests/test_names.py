@@ -103,14 +103,14 @@ def _client(tmp_path: Path) -> tuple[TestClient, Store, Settings]:
 def test_post_name_ok_and_duplicate(tmp_path: Path) -> None:
     client, store, _ = _client(tmp_path)
     r = client.post("/person/1/name", data={"name": " Ala "})
-    assert r.status_code == 303 and r.headers["location"] == "../../"
+    assert r.status_code == 303 and r.headers["location"] == "../../profile"
     assert store.person_names() == {1: "Ala"}
-    assert "Ala" in client.get("/").text
+    assert "Ala" in client.get("/profile").text
     client.post("/person/2/name", data={"name": "Ola"})
     r = client.post("/person/2/name", data={"name": "ala"})
-    assert r.headers["location"] == "../../?error=nazwa"
+    assert r.headers["location"] == "../../profile?error=nazwa"
     assert store.person_names() == {1: "Ala", 2: "Ola"}
-    assert "nazwa" in client.get("/?error=nazwa").text.lower()
+    assert "nazwa" in client.get("/profile?error=nazwa").text.lower()
     assert client.post("/person/3/name", data={"name": "X"}).status_code == 404
 
 
@@ -121,7 +121,7 @@ def test_name_visible_everywhere_and_after_start(tmp_path: Path) -> None:
     svc.approve(store, svc.monday(date.today()))
     assert "Osoba 1" in client.get("/dzis").text
     store.set_person_name(1, "Zofia")  # po utworzeniu aplikacji
-    for path in ("/dzis", "/bilans", "/plan", "/"):
+    for path in ("/dzis", "/bilans", "/plan", "/profile"):
         assert "Zofia" in client.get(path).text, path
 
 
@@ -145,17 +145,17 @@ def test_name_in_push_text(tmp_path: Path) -> None:
 
 def test_name_input_prefill_and_empty_post(tmp_path: Path) -> None:
     client, store, _ = _client(tmp_path)
-    html = client.get("/").text
+    html = client.get("/profile").text
     assert 'name="name" maxlength="30" value="" placeholder="Osoba 1"' in html
     client.post("/person/1/name", data={"name": ""})
     assert store.person_names() == {}
     client.post("/person/1/name", data={"name": "Ola"})
-    assert 'name="name" maxlength="30" value="Ola"' in client.get("/").text
+    assert 'name="name" maxlength="30" value="Ola"' in client.get("/profile").text
 
 
 def test_name_form_is_inside_collapsed_settings(tmp_path: Path) -> None:
     client, _, _ = _client(tmp_path)
-    html = client.get("/").text
+    html = client.get("/profile").text
     for pid in (1, 2):
         summary = html.index("<summary>Ustawienia</summary>", html.index(f'id="h{pid}"'))
         start = html.rindex('<details class="dz-details"', 0, summary)

@@ -1,6 +1,6 @@
 """Trasy „Konto Garmin” (łączenie kluczem API, synchronizacja, rozłączenie).
 
-Każda trasa to POST + redirect 303 na stronę główną z ``?garmin=<kod>[&n=<liczba>]&p=<osoba>``. Klucz API
+Każda trasa to POST + redirect 303 na stronę Profili z ``?garmin=<kod>[&n=<liczba>]&p=<osoba>``. Klucz API
 nie trafia do adresów, odpowiedzi ani logów. Sieć idzie w wątku (``to_thread``).
 """
 

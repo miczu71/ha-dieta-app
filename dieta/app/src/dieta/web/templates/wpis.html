@@ -9,6 +9,7 @@
   {% if error %}<p class="dz-ok" role="alert">{{ error }}</p>{% endif %}
   <form class="dz-entry" method="post" action="{{ root }}wpis">
     {{ target_fields(day, person, slot, snack_id) }}
+    <input type="hidden" name="wczytany_szablon" value="{{ loaded }}">
     {# Enter w polu wysyła pierwszy przycisk formularza: ma to być podgląd, nigdy zapis. #}
     <button type="submit" name="akcja" value="sprawdz" hidden>Sprawdź</button>
     <datalist id="skladniki">

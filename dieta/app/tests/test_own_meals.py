@@ -388,3 +388,24 @@ def test_describe_names_lines_cut_by_limit() -> None:
     reply: list[dict[str, object]] = [{"skladnik": f"s{i}", "gramy": 1} for i in range(22)]
     result = describe("dużo", _ask(reply))
     assert (result.skipped, result.skipped_names) == (2, ("s20", "s21"))
+
+
+def test_default_filler_sets_request_deadline_and_short_llm_timeout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_fill(
+        items: object, seed: object, off: object, ask: object, save: object, **kwargs: object
+    ) -> None:
+        seen.update(kwargs)
+
+    def fake_llm(settings: object, prompt: str = "", timeout: float = 0) -> None:
+        seen["timeout"] = timeout
+
+    monkeypatch.setattr(own_meals, "fill_ingredient_nutrition", fake_fill)
+    monkeypatch.setattr(own_meals, "llm_ask_from", fake_llm)
+    monkeypatch.setattr(own_meals, "make_off_fetch", lambda: lambda url: "")
+    settings = Settings(data_dir=tmp_path, log_level="info", dev=True)
+    own_meals.default_filler(settings)([], load_nutrition_seed())
+    assert seen == {"deadline_s": 20, "timeout": 30}

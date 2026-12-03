@@ -196,6 +196,7 @@ def make_dzis_router(
         also: bool = False,
         multiplier: str = "1",
         template_name: str = "",
+        loaded: str = "",
         message: str = "",
         description: str = "",
         root: str = "",
@@ -223,6 +224,7 @@ def make_dzis_router(
                 "also": also,
                 "multiplier": multiplier,
                 "template_name": template_name,
+                "loaded": loaded,
                 "message": message,
                 "can_describe": describer is not None,
                 "description": description,
@@ -231,6 +233,9 @@ def make_dzis_router(
                 "saved": om.order_templates(store.own_meals(), slot),
             },
         )
+
+    def same_template(loaded: str, typed: str) -> bool:
+        return om.clean_name(loaded).casefold() == om.clean_name(typed).casefold()
 
     def find_template(raw: str) -> MealTemplate | None:
         meal_id = _int(raw)
@@ -269,7 +274,9 @@ def make_dzis_router(
             if template is None:
                 return go(day, rz.NOTICE_BAD, "")
             rows = _stored_rows(store.own_meal_items(template.id), 8)
-            return wpis_page(request, day, person, slot, snack_id, rows, template_name=template.name)
+            return wpis_page(
+                request, day, person, slot, snack_id, rows, template_name=template.name, loaded=template.name
+            )
         if slot != om.SNACK:
             items = store.meal_log_items(day, person, slot)
         else:
@@ -289,6 +296,8 @@ def make_dzis_router(
         multiplier = data.get("mnoznik", "1")
         rows = _read_rows(data) or [_blank_row()]
         template_name = data.get("nazwa_szablonu", "")
+        # szablon wczytany przez „Wczytaj” albo zapisany przed chwilą
+        loaded = data.get("wczytany_szablon", "")
 
         description = data.get("opis", "")
         notice_skipped = ""
@@ -306,6 +315,7 @@ def make_dzis_router(
                 also=also,
                 multiplier=multiplier,
                 template_name=template_name,
+                loaded=loaded,
                 message=message or notice_skipped,
                 description=description,
             )
@@ -346,7 +356,7 @@ def make_dzis_router(
             error = om.save_template(store, template_name, slot, previews)
             if error is not None:
                 return page(error, totals)
-            template_name = om.clean_name(template_name)
+            template_name = loaded = om.clean_name(template_name)
             # wiersze od nowa z bazy, żeby kolejne poprawki liczyły się od zapisanych wartości
             lines = [om.LineInput(p.name, p.amount, p.unit) for p in previews]
             _show_all(rows, om.resolve(store, seed, lines, om.no_fill))
@@ -366,8 +376,8 @@ def make_dzis_router(
             today,
             snack_id=snack_id,
             also_multiplier=factor,
-            # „Wczytaj” przenosi nazwę w polu szablonu; wpisana, niezapisana nazwa nie liczy się
-            title=om.saved_template_name(store, template_name),
+            # tytuł z szablonu tylko, gdy w polu nadal jest wczytana nazwa (wielkość liter bez znaczenia)
+            title=om.saved_template_name(store, loaded) if same_template(loaded, template_name) else None,
         )
         if result.error is not None:
             return page(result.error, totals)
@@ -412,7 +422,7 @@ def make_dzis_router(
             slot,
             snack_id,
             rows,
-            error=f"Nic nie zapisano. {result.error}",
+            error=f"Nic nie zapisano (szablon „{template.name}”). {result.error}",
             totals=om.sum_totals(previews),
             # bez nazwy szablonu: wiersze są już przemnożone i „Zapisz jako szablon” nie może go nadpisać
             root="../",

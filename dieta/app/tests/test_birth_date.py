@@ -121,32 +121,32 @@ def _client(tmp_path: Path) -> TestClient:
 def test_route_rejects_bad_dates(tmp_path: Path, born: str) -> None:
     c = _client(tmp_path)
     r = c.post("/profile/1", data={**PROFILE, "birth_date": born})
-    assert r.headers["location"] == "../?error=profil"
+    assert r.headers["location"] == "../profile?error=profil"
 
 
 def test_route_rejects_age_outside_range(tmp_path: Path) -> None:
     c = _client(tmp_path)
     t = date.today()
     ok = c.post("/profile/1", data={**PROFILE, "birth_date": date(t.year - 9, 1, 1).isoformat()})
-    assert ok.headers["location"] == "../?error=profil"
+    assert ok.headers["location"] == "../profile?error=profil"
     old = c.post("/profile/1", data={**PROFILE, "birth_date": date(t.year - 121, 1, 1).isoformat()})
-    assert old.headers["location"] == "../?error=profil"
+    assert old.headers["location"] == "../profile?error=profil"
     assert (
         c.post("/profile/1", data={**PROFILE, "birth_date": date(t.year - 10, 1, 1).isoformat()}).headers[
             "location"
         ]
-        == "../"
+        == "../profile"
     )
 
 
 def test_save_clears_approx_flag_and_banner(tmp_path: Path) -> None:
     c = _client(tmp_path)
     store = Store(Settings(data_dir=tmp_path, log_level="info", dev=True).db_path)
-    assert "przybliżona" not in c.get("/").text
+    assert "przybliżona" not in c.get("/profile").text
     store.save_profile(_p(date(1990, 7, 1), approx=True))
-    assert "Data przybliżona — wpisz prawdziwą" in c.get("/").text
+    assert "Data przybliżona — wpisz prawdziwą" in c.get("/profile").text
     c.post("/profile/1", data={**PROFILE, "birth_date": "1990-03-02"})
-    html = c.get("/").text
+    html = c.get("/profile").text
     assert "Data przybliżona" not in html
     assert 'name="birth_date"' in html and "Wiek: " in html
     got = store.profile(1)

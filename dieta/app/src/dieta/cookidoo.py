@@ -170,7 +170,7 @@ class CookidooClient:
                 hits.append(SearchHit(recipe_id, str(r.name), thumbnail, URL_PREFIX + recipe_id))
             return hits
 
-        return self._call("wyszukiwanie", op)
+        return self._call("wyszukiwanie", op, targeted=ratings is not None)
 
     def details(self, recipe_id: str) -> dict[str, Any]:
         async def op(api: Any) -> dict[str, Any]:
@@ -248,9 +248,19 @@ class CookidooClient:
 
     # --- sesja i logowanie --------------------------------------------------------------------------
 
-    def _call[T](self, action: str, op: Callable[[Any], Awaitable[T]]) -> T:
+    def _call[T](self, action: str, op: Callable[[Any], Awaitable[T]], *, targeted: bool = False) -> T:
         if self._aborted is not None:
             raise type(self._aborted)(str(self._aborted))
+        try:
+            return self._call_once(action, op)
+        except CookidooAbort as exc:
+            if targeted and not isinstance(exc, CookidooLoginBlocked):
+                # przerwane zapytanie celowane nie kładzie klienta: następne w przebiegu próbuje od nowa
+                self._aborted = None
+                self._failures = 0
+            raise
+
+    def _call_once[T](self, action: str, op: Callable[[Any], Awaitable[T]]) -> T:
         try:
             result = self._attempt(op)
         except CookidooAbort:

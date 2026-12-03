@@ -18,7 +18,7 @@
 {% if not (v.people[0] or v.people[1]) %}
 <section class="dz-card">
   <p class="dz-sub">Uzupełnij profile (kcal i wagę), żeby zobaczyć bilans.</p>
-  <a class="dz-link" href="./">Przejdź do profili</a>
+  <a class="dz-link" href="profile">Przejdź do profili</a>
 </section>
 {% else %}
 {% set cols = v.people | select | list %}
