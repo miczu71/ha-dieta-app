@@ -282,3 +282,13 @@ brak wycieku hasła/e-maila/tokenów/stanu MFA w HTML, adresach, logach i `last_
 DONE: testy czerwone→zielone, cały pytest + ruff check + ruff format --check + mypy czyste; raport z liczbą testów.
 NIE RÓB: zmian w Cookidoo, `config.yaml`/wersji, CHANGELOG, commitów, prawdziwego logowania do Garmina,
 odczytu `~/.secrets` i `.state/`.
+
+## Log (E16e)
+- 2026-12-03: **E16e ZROBIONE** (`11c9b4c`): sonnet-worker, verifier APPROVE; po recenzji dopisane: start w tle
+  czeka na trwającą wysyłkę (zamiast „busy”), pomiar odrzucony przez Garmina nie blokuje kolejki. Pełny pytest
+  1555 passed, ruff i mypy czyste; próbny build obrazu (python 3.12 alpine) + import `curl_cffi`/`garminconnect` OK.
+  Migracja to **v16** (kopia `dieta.db.pre-v16`). Niewypchnięte.
+- Do recenzji wydania / raportu: biblioteka połyka błąd odświeżania tokenu (sieć/429 na diauth → możliwy fałszywy
+  `relogin`); udana wysyłka bez zapisu wiersza → ponowne wysłanie (Garmin dedupuje po czasie, sonda E16d);
+  błąd po przyjętym kodzie MFA wymaga logowania od nowa; błąd sieci przy MFA pokaże „zły kod”; `login()` czyta
+  env `GARMINTOKENS` (w kontenerze nieustawione). Render 390 px sekcji zapisu niesprawdzony → weryfikacja na żywo.
