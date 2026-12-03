@@ -70,3 +70,9 @@ Etapy: pytest (RAM-dysk), ruff, mypy, verifier po workerze. Na żywo: jak w sekc
 
 ## Postęp
 - E0 ✅ 2026-12-03: `goal_probe.py` (364 dni): cel obecny w ≥90% dni z zegarkiem (bramka spełniona).
+- E1 ✅ 2026-12-03: `e68bdef`. Cel kroków w bazie (migracja v17, kopia `.pre-v17`), backfill 120 dni
+  (meta `garmin_backfill_v17:<pid>`), `PersonDayLog.steps_goal`. verifier APPROVE; 1593 testy, ruff i mypy czyste.
+  Pytest: `cd dieta/app && uv run --extra dev pytest -q --basetemp=/dev/shm/<unikalny> -o tmp_path_retention_policy=failed`
+  (`/dev/shm` ma 64 MB; bez tej opcji pełny bieg kończy się „disk is full”).
+- Drobne (świadomie): meta backfillu zostaje po rozłączeniu konta; pusta udana odpowiedź też go zamyka.
+- Następny: **E2** (UI, sekcja wyżej). Niewypchnięte.
