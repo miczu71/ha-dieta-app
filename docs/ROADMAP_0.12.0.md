@@ -70,7 +70,7 @@ Etapy: pytest (RAM-dysk), ruff, mypy, verifier po workerze. Na żywo: jak w sekc
 
 ## Postęp
 - E0 ✅ 2026-12-03: `goal_probe.py` (364 dni): cel obecny w ≥90% dni z zegarkiem (bramka spełniona).
-- E1 ✅ 2026-12-03: `e68bdef`. Cel kroków w bazie (migracja v17, kopia `.pre-v17`), backfill 120 dni
+- E1 ✅ 2026-12-03: `a5c4b90`. Cel kroków w bazie (migracja v17, kopia `.pre-v17`), backfill 120 dni
   (meta `garmin_backfill_v17:<pid>`), `PersonDayLog.steps_goal`. verifier APPROVE; 1593 testy, ruff i mypy czyste.
   Pytest: `cd dieta/app && uv run --extra dev pytest -q --basetemp=/dev/shm/<unikalny> -o tmp_path_retention_policy=failed`
   (`/dev/shm` ma 64 MB; bez tej opcji pełny bieg kończy się „disk is full”).
@@ -78,3 +78,4 @@ Etapy: pytest (RAM-dysk), ruff, mypy, verifier po workerze. Na żywo: jak w sekc
 - E2 ✅ 2026-12-03: UI (odcienie `wc-l1..3`, linie `wc-ref`, kolumna „Cel”, cel w /dzis). verifier APPROVE,
   1609 testów, ruff i mypy czyste, render 390/1280 px bez poziomego przewijania. Dzień niepełny w dymku: sama wartość.
 - Następny: **wydanie 0.12.0** (baza porównawcza `46a7d8e`).
+- Recenzje przed wydaniem (simplify, code-review, silent-failure, testy, security): bez blokujących; poprawki `95d07e1`, `7ff3768`. Z historii niewypchniętych commitów usunięto liczby z sondy (lokalna kopia: gałąź `backup/pre-redact-0120`, nie wypychać). Świadomie zostają: backfill bez zapasowego okna 30 dni i bez resetu po ponownym połączeniu.
