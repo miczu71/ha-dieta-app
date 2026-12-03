@@ -313,3 +313,7 @@ odczytu `~/.secrets` i `.state/`.
   `/garmin-zapis/*`); dotyczy całej aplikacji sprzed 0.11.0.
 - Czekająca wysyłka planu zajmuje wątek puli na czas importu; „Wyślij teraz” w trakcie wysyłki drugiej osoby
   prosi o ponowienie; błąd sieci przy kodzie MFA wygląda jak zły kod.
+
+## Log (0.11.1)
+- 2026-12-03: osoba 1 zalogowała zapis do Garmina: konto `linked`, 4/4 ważeń wysłanych, bez błędu.
+- 2026-12-03: **0.11.1** — dymki na wykresach Garmina (CSS w SVG, bez JS) i aktywność nad ręcznym wpisem wagi.

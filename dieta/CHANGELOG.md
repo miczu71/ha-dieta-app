@@ -1,5 +1,10 @@
 # Dziennik zmian
 
+## 0.11.1 — dymki na wykresach Garmina
+
+- Najechanie albo stuknięcie w dzień na wykresie spalonych kcal i kroków pokazuje datę i wartość.
+- W Profilach sekcja „Aktywność (Garmin)” (wykresy i tabela 14 dni) stoi nad ręcznym wpisem wagi.
+
 ## 0.11.0 — start na „Dziś”, historia Garmina, zapis ważeń do Garmin Connect
 
 - Panel otwiera się na „Dziś”; menu: Dziś, Plan, Lista, Bilans, Co kupujemy, Katalog, Profile. Formularz ręcznej wagi jest zwinięty.
