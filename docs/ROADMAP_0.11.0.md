@@ -213,3 +213,8 @@ DONE: testy czerwone→zielone (wykres: pusty, dzień niepełny wyróżniony, dz
 90-dniowe okno; strona `/profile` z danymi i bez; tabela max 14 wierszy; mięśnie kg→% w wykresie i tabeli),
 cały pytest + ruff check + ruff format --check + mypy czyste; raport z liczbą testów.
 NIE RÓB: migracji, zmian w Cookidoo, `config.yaml`/wersji, CHANGELOG, commitów.
+
+## Log (ciąg dalszy)
+- 2026-12-03: **E16c ZROBIONE** (`8fe08ee`): sonnet-worker + nagłówek „Aktywność (Garmin)”, verifier APPROVE;
+  pełny pytest 1464 passed, ruff i mypy czyste; render 390 px bez przewijania. Mięśnie: kg z bazy → % wagi
+  (`BodyRow.muscle_share_pct`). Niewypchnięte.
