@@ -465,6 +465,7 @@ def test_restart_during_resync_does_not_keep_ok(tmp_path: Path) -> None:
     store, cloud, pusher = _setup(tmp_path)
     _standard(store)
     pusher.sync(WEEK, push=True)
+    cloud.stored.clear()  # coś do dodania: niezmienionych pozycji nie wysyłamy ponownie
     cloud.error = KeyboardInterrupt()  # type: ignore[assignment]
     cloud.fail = {"add_items": 2}
     with pytest.raises(KeyboardInterrupt):
@@ -493,3 +494,118 @@ def test_nothing_to_send_is_not_reported_as_sent(tmp_path: Path) -> None:
     _plan(store, [(0, _recipe(store, "r1"))])  # tylko przeszły dzień
     pusher.sync(WEEK, push=True)
     assert _state(pusher) == "empty"
+
+
+# --- różnicowa wysyłka i wspólna blokada ---------------------------------------------------------
+
+RICE = "Ryż — 400 g"  # ``_standard``: dwie sesje z ryżem
+RICE_ONE = "Ryż — 200 g"  # ``_two_ingredients``: jedna
+
+
+def _two_ingredients(store: Store) -> int:
+    """Cz: ryż, Pt: kasza (dwie pozycje listy)."""
+    return _plan(store, [(3, _recipe(store, "r1")), (4, _recipe(store, "r2", ingredient="kasza"))])
+
+
+def _item_ids(store: Store) -> list[str]:
+    return sorted(r.cookidoo_id for r in store.cookidoo_pushes(WEEK, EMAIL) if r.kind == "item")
+
+
+def test_unchanged_item_keeps_its_id_on_resync(tmp_path: Path) -> None:
+    store, cloud, pusher = _setup(tmp_path)
+    _standard(store)
+    pusher.sync(WEEK, push=True)
+    before = dict(cloud.stored)
+    cloud.calls.clear()
+    pusher.sync(WEEK, push=True)
+    assert cloud.stored == before and _item_ids(store) == sorted(before)
+    assert cloud.calls.count("items") == 1
+    assert "add_items" not in cloud.calls and "remove_items" not in cloud.calls
+    assert _state(pusher) == "ok"
+
+
+def test_obsolete_item_is_removed_and_missing_added(tmp_path: Path) -> None:
+    store, cloud, pusher = _setup(tmp_path)
+    plan_id = _two_ingredients(store)
+    pusher.sync(WEEK, push=True)
+    kept = next(i for i, name in cloud.stored.items() if name == RICE_ONE)
+    gone = next(i for i in cloud.stored if i != kept)
+    store.replace_plan_contents(
+        plan_id,
+        [
+            NewPlanSession("lunch", _recipe(store, "r1"), 3, 1),
+            NewPlanSession("lunch", _recipe(store, "r3", ingredient="mleko"), 4, 1),
+        ],
+        [NewPlanMeal(3, "lunch", 0, 1.0, 1.0), NewPlanMeal(4, "lunch", 1, 1.0, 1.0)],
+    )
+    pusher.sync(WEEK, push=True)
+    assert cloud.stored[kept] == RICE_ONE and gone not in cloud.stored
+    assert sorted(cloud.stored.values()) == ["Mleko — 200 g", RICE_ONE]
+    assert _item_ids(store) == sorted(cloud.stored)
+
+
+def test_item_deleted_by_user_is_added_again_and_only_it(tmp_path: Path) -> None:
+    store, cloud, pusher = _setup(tmp_path)
+    _two_ingredients(store)
+    pusher.sync(WEEK, push=True)
+    kept = next(i for i, name in cloud.stored.items() if name == RICE_ONE)
+    del cloud.stored[next(i for i in cloud.stored if i != kept)]
+    pusher.sync(WEEK, push=True)
+    assert cloud.stored[kept] == RICE_ONE and len(cloud.stored) == 2
+    assert _item_ids(store) == sorted(cloud.stored)
+
+
+@pytest.mark.parametrize(("ours", "expected"), [(2, 1), (1, 1), (0, 1)])
+def test_equal_names_follow_multiplicity(tmp_path: Path, ours: int, expected: int) -> None:
+    store, cloud, pusher = _setup(tmp_path)
+    _standard(store)  # cel: jedna pozycja RICE
+    for n in range(ours):
+        cloud.stored[f"n{n}"] = RICE
+        store.add_cookidoo_push(WEEK, "item", f"n{n}", email=EMAIL)
+    pusher.sync(WEEK, push=True)
+    assert list(cloud.stored.values()) == [RICE] * expected
+    assert _item_ids(store) == sorted(cloud.stored)
+    if ours:
+        assert list(cloud.stored) == ["n0"]
+
+
+def test_two_equal_target_names_add_only_the_missing_one(tmp_path: Path) -> None:
+    store, cloud, pusher = _setup(tmp_path)
+    _standard(store)
+    pusher._item_names = lambda week, today: [RICE, RICE]  # type: ignore[method-assign]
+    cloud.stored = {"n0": RICE}
+    store.add_cookidoo_push(WEEK, "item", "n0", email=EMAIL)
+    pusher.sync(WEEK, push=True)
+    assert list(cloud.stored.values()) == [RICE, RICE] and "n0" in cloud.stored
+    assert _item_ids(store) == sorted(cloud.stored)
+
+
+def test_users_item_with_same_name_is_neither_ours_nor_removed(tmp_path: Path) -> None:
+    store, cloud, pusher = _setup(tmp_path)
+    _standard(store)
+    cloud.stored = {"obcy": RICE}
+    pusher.sync(WEEK, push=True)
+    assert list(cloud.stored.values()) == [RICE, RICE]
+    assert "obcy" not in _item_ids(store) and len(_item_ids(store)) == 1
+    pusher.sync(WEEK, push=True)
+    assert len(cloud.stored) == 2
+    pusher.sync(WEEK, push=False)
+    assert cloud.stored == {"obcy": RICE}
+
+
+def test_sync_waits_for_busy_cloud_lock(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    store, cloud, lock = Store(settings.db_path), FakeCloud(), threading.Lock()
+    pusher = CookidooPusher(store, settings, cloud, today=lambda: TODAY, cloud_lock=lock)
+    _standard(store)
+    run = pusher.submit(WEEK, push=True)
+    thread = threading.Thread(target=run, daemon=True)
+    with lock:
+        thread.start()
+        thread.join(0.3)
+        assert thread.is_alive() and cloud.opened == 0
+        assert _state(pusher) == "sending"
+    thread.join(5)
+    assert not thread.is_alive()
+    assert _state(pusher) == "ok" and list(cloud.stored.values()) == [RICE]
+    assert lock.acquire(blocking=False)

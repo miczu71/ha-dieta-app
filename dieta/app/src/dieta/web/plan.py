@@ -7,6 +7,7 @@ Każda zmiana to POST + redirect 303 na ``../plan?tydzien=…``; ostrzeżenia pl
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import date
 from urllib.parse import urlencode
 
@@ -58,6 +59,8 @@ def make_plan_router(
     settings: Settings, store: Store, templates: Jinja2Templates, pusher: CookidooPusher
 ) -> APIRouter:
     router = APIRouter()
+    # sprawdzenie i zapis planu są niepodzielne; osobna od blokady Cookidoo, więc działa też w trakcie importu
+    plan_lock = threading.Lock()
 
     def go(week: date, notice: str = "", warnings: tuple[str, ...] = ()) -> Response:
         params: list[tuple[str, str]] = [("tydzien", week.isoformat())]
@@ -114,13 +117,15 @@ def make_plan_router(
     @router.post("/plan/generuj")
     def generate(tydzien: str = Form(""), potwierdz: str = Form("")) -> Response:
         week = week_of(tydzien)
-        out = svc.generate(store, settings, week, confirm=potwierdz == "1")
+        with plan_lock:
+            out = svc.generate(store, settings, week, confirm=potwierdz == "1")
         return go(week, out.notice, out.warnings)
 
     @router.post("/plan/zatwierdz")
     def approve(background: BackgroundTasks, tydzien: str = Form("")) -> Response:
         week = week_of(tydzien)
-        notice = svc.approve(store, week).notice
+        with plan_lock:
+            notice = svc.approve(store, week).notice
         if notice == svc.NOTICE_APPROVED:
             background.add_task(pusher.submit(week, push=True))
         return go(week, notice)
@@ -139,23 +144,27 @@ def make_plan_router(
         if zakres == "sesja":
             if not id.isdecimal():
                 return go(week, "bad")
-            out = svc.swap_session(store, settings, week, int(id), mode)
+            with plan_lock:
+                out = svc.swap_session(store, settings, week, int(id), mode)
         else:
             day_raw, _, slot = id.partition(":")
             if not day_raw.isdecimal() or int(day_raw) > 6 or slot not in SLOTS:
                 return go(week, "bad")
-            out = svc.swap_day(store, settings, week, int(day_raw), slot, mode)
+            with plan_lock:
+                out = svc.swap_day(store, settings, week, int(day_raw), slot, mode)
         return go(week, out.notice, out.warnings)
 
     @router.post("/plan/cofnij")
     def undo(background: BackgroundTasks, tydzien: str = Form("")) -> Response:
         week = week_of(tydzien)
-        notice = svc.undo(store, week).notice
+        with plan_lock:
+            notice = svc.undo(store, week).notice
+            # cofnięcie wymiany w szkicu nic nie rusza w Cookidoo
+            resend_approved = notice == svc.NOTICE_UNDONE and approved(week)
         if notice == svc.NOTICE_APPROVAL_UNDONE:
             background.add_task(pusher.submit(week, push=False))
-        elif notice == svc.NOTICE_UNDONE:  # cofnięcie wymiany w szkicu nic nie rusza w Cookidoo
-            if approved(week):
-                background.add_task(pusher.submit(week, push=True))
+        elif resend_approved:
+            background.add_task(pusher.submit(week, push=True))
         elif notice == svc.NOTICE_NOTHING_TO_UNDO and pusher.has_removable(week):
             background.add_task(pusher.submit(week, push=False))
             notice = NOTICE_COOKIDOO_CLEANUP

@@ -35,7 +35,7 @@ MISSING_SHOWN = 4
 PAGE_SIZE = 50
 KCAL_MODES = ("zrodlo", "szacunek", "niepelny")
 QUERY_MAX = 100
-BUSY_MESSAGE = "Trwa import, spróbuj za chwilę."
+BUSY_MESSAGE = "Trwa import albo wysyłka do Cookidoo, spróbuj za chwilę."
 NO_INGREDIENTS_MESSAGE = "Nie dodano: ten przepis nie ma listy składników."
 
 

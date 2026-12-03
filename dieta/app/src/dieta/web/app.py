@@ -184,9 +184,11 @@ def create_app(
         store, http=garmin_http or garmin.default_http, now=garmin_now or time.time
     )
     runner = sync_runner or default_runner(settings, store)
-    import_lock = import_lock or threading.Lock()  # import katalogu i ręczne zapytania Cookidoo
+    import_lock = import_lock or threading.Lock()  # wspólna dla Cookidoo: import, katalog, zapis planu
     crawler = crawl_runner or default_crawl_runner(settings, store, import_lock)
-    pusher = cookidoo_pusher or CookidooPusher(store, settings, cookidoo_client_factory(settings, store))
+    pusher = cookidoo_pusher or CookidooPusher(
+        store, settings, cookidoo_client_factory(settings, store), cloud_lock=import_lock
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:

@@ -1,6 +1,7 @@
 """Zapis planu tygodnia do Cookidoo: przepisy w kalendarzu „Mój tydzień” i brakujące składniki na liście.
 
-Usuwamy WYŁĄCZNIE to, co sami zapisaliśmy w ``cookidoo_push``; wpisy użytkownika zostają. ``sync`` uruchamia
+Usuwamy WYŁĄCZNIE to, co sami zapisaliśmy w ``cookidoo_push``; wpisy użytkownika zostają. Pozycje listy
+wysyłamy różnicowo: niezmienione zostają nietknięte (odhaczenie przeżywa ponowny zapis). ``sync`` uruchamia
 się tylko po kliknięciu (Zatwierdź, Cofnij, „Wyślij ponownie”) i nie rzuca: błąd trafia do ``meta``.
 """
 
@@ -70,12 +71,16 @@ class CookidooPusher:
         client_factory: PlanClientFactory,
         *,
         today: Callable[[], date] = date.today,
+        cloud_lock: threading.Lock | None = None,
     ) -> None:
         self._store = store
         self._settings = settings
         self._factory = client_factory
         self._today = today
         self._lock = threading.Lock()  # jeden sync naraz
+        # wspólna z importem i katalogiem: jedna rozmowa z Cookidoo naraz. Kolejność: ``_lock``, potem
+        # ``_cloud_lock``; import i katalog biorą tylko ``_cloud_lock``, więc zakleszczenie jest niemożliwe
+        self._cloud_lock = cloud_lock or threading.Lock()
         self._pending_lock = threading.Lock()  # osobny: ``submit`` nie czeka na trwający sync
         self._pending: Counter[date] = Counter()
 
@@ -127,11 +132,14 @@ class CookidooPusher:
         return None if is_past_week(week, today) else PushStatus("pending")
 
     def sync(self, week: date, *, push: bool) -> None:
-        """Usuwa nasze wpisy tygodnia i (``push``, plan zatwierdzony) zapisuje aktualne. Nie rzuca."""
+        """Uzgadnia nasze wpisy tygodnia z planem (``push``, plan zatwierdzony) albo je usuwa. Nie rzuca.
+
+        Czeka, aż zwolni się ``cloud_lock`` (np. trwa import katalogu).
+        """
         if not self.enabled:
             return
         key = week.isoformat()
-        with self._lock:
+        with self._lock, self._cloud_lock:
             try:
                 signature = self._sync(week, push)
             except CookidooError as exc:  # komunikat bezpieczny (bez sekretów)
@@ -200,9 +208,11 @@ class CookidooPusher:
         with self._factory() as client:
             if pending is not None:
                 self._adopt(client, week, *pending)
-            self._remove(client, self._removable(week, today))
+            rows = self._removable(week, today)
+            self._remove_calendar(client, rows)
+            present, missing = self._prune_items(client, [r for r in rows if r.kind == "item"], names)
             self._add_calendar(client, week, calendar)
-            self._add_items(client, week, names)
+            self._add_items(client, week, missing, present)
         return signature
 
     def _calendar(self, week: date, plan_id: int, today: date, sessions: list[PlanSession]) -> Calendar:
@@ -229,7 +239,7 @@ class CookidooPusher:
             names.append(title if qty is None else f"{title} — {qty}")
         return names
 
-    def _remove(self, client: CookidooPlanApi, rows: list[CookidooPush]) -> None:
+    def _remove_calendar(self, client: CookidooPlanApi, rows: list[CookidooPush]) -> None:
         """Najpierw odczyt: skasowane ręcznie tracą tylko wiersz; wiersz znika po udanym usunięciu."""
         planned: dict[date, set[str]] = {}
         for row in rows:
@@ -242,15 +252,39 @@ class CookidooPusher:
                 client.calendar_remove(day, row.cookidoo_id)
                 planned[day].discard(row.cookidoo_id)
             self._store.delete_cookidoo_push([row.id])
-        items = [r for r in rows if r.kind == "item"]
-        if not items:
-            return
+
+    def _prune_items(
+        self, client: CookidooPlanApi, rows: list[CookidooPush], names: list[str]
+    ) -> tuple[set[str], list[str]]:
+        """Usuwa nasze zbędne pozycje: (id obecne na liście po usunięciu, nazwy do dodania).
+
+        ``rows`` to nasze pozycje, ``names`` cel. Dopasowanie po nazwie z chmury, z krotnością; dopasowana
+        pozycja i jej wiersz zostają nietknięte. Skasowane ręcznie tracą tylko wiersz.
+        """
+        if not (rows or names):
+            return set(), []
         existing = client.items()
-        self._store.delete_cookidoo_push([r.id for r in items if r.cookidoo_id not in existing])
-        present = [r for r in items if r.cookidoo_id in existing]
-        if present:
-            client.remove_items([r.cookidoo_id for r in present])
-            self._store.delete_cookidoo_push([r.id for r in present])
+        wanted = Counter(names)
+        gone: list[CookidooPush] = []
+        surplus: list[CookidooPush] = []
+        for row in rows:
+            name = existing.get(row.cookidoo_id)
+            if name is None:
+                gone.append(row)
+            elif wanted[name] > 0:
+                wanted[name] -= 1
+            else:
+                surplus.append(row)
+        self._store.delete_cookidoo_push([r.id for r in gone])
+        if surplus:
+            client.remove_items([r.cookidoo_id for r in surplus])
+            self._store.delete_cookidoo_push([r.id for r in surplus])  # wiersz znika po udanym usunięciu
+        missing: list[str] = []
+        for name in names:
+            if wanted[name] > 0:
+                wanted[name] -= 1
+                missing.append(name)
+        return set(existing) - {r.cookidoo_id for r in surplus}, missing
 
     def _add_calendar(self, client: CookidooPlanApi, week: date, calendar: Calendar) -> None:
         for day, recipes in calendar.items():
@@ -270,10 +304,10 @@ class CookidooPusher:
                 )
             client.calendar_add(day, list(new))
 
-    def _add_items(self, client: CookidooPlanApi, week: date, names: list[str]) -> None:
+    def _add_items(self, client: CookidooPlanApi, week: date, names: list[str], before: set[str]) -> None:
+        """Dodaje brakujące pozycje; ``before`` = id obecne na liście przed dodaniem."""
         if not names:
             return
-        before = set(client.items())
         key = PENDING_PREFIX + week.isoformat()
         pending = {"email": self._settings.cookidoo_email, "before": sorted(before), "names": names}
         self._store.set_meta(key, json.dumps(pending))
@@ -283,7 +317,7 @@ class CookidooPusher:
         self._store.delete_meta(key)
 
     def _adopt(self, client: CookidooPlanApi, week: date, before: set[str], names: list[str]) -> None:
-        """Po przerwanym dodawaniu: nowe pozycje o naszych nazwach uznajemy za nasze (zaraz je usuniemy)."""
+        """Po przerwanym dodawaniu: nowe pozycje o naszych nazwach uznajemy za nasze (dalej jak inne)."""
         wanted = Counter(names)
         known = {r.cookidoo_id for r in self._pushes(week)}
         for item_id, name in client.items().items():

@@ -1,12 +1,16 @@
+import threading
+from contextlib import suppress
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
 from test_cookidoo_push import FakeCloud
 
+from dieta import planner
 from dieta.cookidoo_push import CookidooPusher
 from dieta.match import DEFAULT_BASICS
 from dieta.settings import Settings
@@ -481,3 +485,74 @@ def test_resend_on_a_draft_says_it_only_removes(tmp_path: Path) -> None:
     assert not any(cloud.calendar.values())
     page = client.get(f"/plan?tydzien={WEEK}&notice={notice}").text
     assert "usuwam tylko poprzednie wpisy z Cookidoo" in page
+
+
+def test_concurrent_generate_of_empty_week_never_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, store = _client(tmp_path)
+    _demo(store)
+    barrier = threading.Barrier(2)
+    original = planner.generate
+
+    def meet(*args: Any, **kwargs: Any) -> planner.PlanResult:
+        with suppress(threading.BrokenBarrierError):  # z blokadą drugi wątek tu nie dotrze
+            barrier.wait(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(planner, "generate", meet)
+    codes: list[int] = []
+
+    def post() -> None:
+        own = TestClient(client.app, follow_redirects=False, raise_server_exceptions=False)
+        codes.append(own.post("/plan/generuj", data={"tydzien": WEEK}).status_code)
+
+    threads = [threading.Thread(target=post) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert codes == [303, 303]
+    assert store.plan(date.fromisoformat(WEEK)) is not None
+
+
+def test_plan_writes_work_while_import_lock_is_busy(tmp_path: Path) -> None:
+    s = Settings(
+        data_dir=tmp_path,
+        log_level="info",
+        dev=True,
+        cookidoo_email="osoba@example.org",
+        cookidoo_password="haslo-testowe",
+    )
+    store, lock, cloud = Store(s.db_path), threading.Lock(), FakeCloud()
+    week = date.fromisoformat(WEEK)
+    pusher = CookidooPusher(store, s, cloud, today=lambda: week, cloud_lock=lock)
+    app = create_app(
+        s, sync_runner=lambda: 0, crawl_runner=lambda src: {}, cookidoo_pusher=pusher, import_lock=lock
+    )
+    client = TestClient(app, follow_redirects=False)
+    _demo(store)
+
+    def status() -> str | None:
+        plan = store.plan(week)
+        return None if plan is None else plan.status
+
+    with lock:
+        assert client.post("/plan/generuj", data={"tydzien": WEEK}).status_code == 303
+        assert status() == "draft"
+        # odpowiedź TestClienta wraca dopiero po zadaniu w tle, a to czeka na blokadę
+        approve = threading.Thread(
+            target=client.post, args=("/plan/zatwierdz",), kwargs={"data": {"tydzien": WEEK}}
+        )
+        approve.start()
+        approve.join(0.5)
+        assert approve.is_alive() and status() == "approved"
+        other = TestClient(app, follow_redirects=False)
+        undo = threading.Thread(target=other.post, args=("/plan/cofnij",), kwargs={"data": {"tydzien": WEEK}})
+        undo.start()
+        undo.join(0.5)
+        assert status() == "draft"
+        assert cloud.opened == 0
+    approve.join(10)
+    undo.join(10)
+    assert not approve.is_alive() and not undo.is_alive()

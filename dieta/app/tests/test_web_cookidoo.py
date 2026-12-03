@@ -3,13 +3,14 @@
 import html
 import re
 import threading
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
+from test_cookidoo_push import FakeCloud, _plan, _recipe
 
 from dieta import pipeline
 from dieta.cookidoo import CookidooAbort, CookidooError, CookidooLoginBlocked
@@ -21,7 +22,7 @@ from dieta.sources.cookidoo import URL_PREFIX, SearchHit
 from dieta.store import RecipeMeta, Store
 from dieta.web.app import create_app
 
-BUSY = "Trwa import, spróbuj za chwilę"
+BUSY = "Trwa import albo wysyłka do Cookidoo, spróbuj za chwilę"
 ADD = "/katalog/cookidoo/dodaj"
 
 
@@ -344,3 +345,36 @@ def test_add_error_page_links_resolve_from_post_path(app: App) -> None:
     paths = {urlsplit(urljoin("http://host/katalog/cookidoo/dodaj", link)).path for link in links}
     assert {"/static/app.css", "/katalog", "/katalog/cookidoo", "/plan"} <= paths
     assert not any(p.startswith(("/katalog/static", "/katalog/katalog", "/katalog/cookidoo/")) for p in paths)
+
+
+def test_search_is_busy_while_plan_push_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``create_app`` daje pusherowi blokadę importu."""
+    from dieta.web import app as webapp
+
+    cloud = FakeCloud()
+    entered, release = threading.Event(), threading.Event()
+    original = cloud.add_items
+
+    def slow(names: list[str]) -> list[str]:
+        entered.set()
+        assert release.wait(5)
+        return original(names)
+
+    cloud.add_items = slow  # type: ignore[method-assign]
+    monkeypatch.setattr(webapp, "cookidoo_client_factory", lambda settings, store: cloud)
+    app = App(tmp_path)
+    week = date.today() + timedelta(days=7 - date.today().weekday())
+    _plan(app.store, [(0, _recipe(app.store, "r9"))], week=week)
+    other = TestClient(app.web.app, follow_redirects=False)
+    thread = threading.Thread(
+        target=other.post, args=("/plan/cookidoo",), kwargs={"data": {"tydzien": week.isoformat()}}
+    )
+    thread.start()
+    try:
+        assert entered.wait(5)
+        assert BUSY in app.search()
+    finally:
+        release.set()
+        thread.join(5)
+    assert not thread.is_alive()
+    assert app.lock.acquire(blocking=False)
