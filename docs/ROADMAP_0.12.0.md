@@ -79,3 +79,10 @@ Etapy: pytest (RAM-dysk), ruff, mypy, verifier po workerze. Na żywo: jak w sekc
   1609 testów, ruff i mypy czyste, render 390/1280 px bez poziomego przewijania. Dzień niepełny w dymku: sama wartość.
 - Następny: **wydanie 0.12.0** (baza porównawcza `46a7d8e`).
 - Recenzje przed wydaniem (simplify, code-review, silent-failure, testy, security): bez blokujących; poprawki `95d07e1`, `7ff3768`. Z historii niewypchniętych commitów usunięto liczby z sondy (lokalna kopia: gałąź `backup/pre-redact-0120`, nie wypychać). Świadomie zostają: backfill bez zapasowego okna 30 dni i bez resetu po ponownym połączeniu.
+
+## Wydanie ✅ 2026-12-03 — v0.12.0
+- 1611 testów, ruff i mypy czyste, `pubguard` bez uwag; wydanie opublikowane, zainstalowane przez Supervisor.
+- Na żywo (ingress): `app.css?v=0.12.0`; po „Synchronizuj teraz” backfill zadziałał (wykresy 90 dni w 3 odcieniach,
+  linie celu i mediany, 14/14 komórek „Cel”), „Dziś” pokazuje „kroki: X / Y”, 390 px bez poziomego przewijania,
+  konsola bez błędów. Zrzut `/config/playwright/dieta-0120-profile-390.png`.
+- Niesprawdzone bezpośrednio: obecność `dieta.db.pre-v17` na hoście (kopię i migrację pokrywają testy).
