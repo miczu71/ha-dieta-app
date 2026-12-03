@@ -127,3 +127,23 @@ po biegu usuń katalog z `/dev/shm`. TDD: najpierw test czerwony.
 DONE: testy pkt 1–6 czerwone→zielone (istniejące testy używające `/` jako Profili przenieś na `/profile`),
 cały pytest + ruff check + ruff format --check + mypy czyste; raport z liczbą testów.
 NIE RÓB: migracji, zmian w `cookidoo_push.py`, `config.yaml`/wersji, CHANGELOG, commitów.
+
+## Log
+- 2026-12-03: **E16a ZROBIONE** (`5aed601`): haiku-worker urwał się na limicie tur, dokończył sonnet-worker;
+  verifier APPROVE, 1439 testów, ruff i mypy czyste. Niewypchnięte. Prośby „wiek z daty urodzenia” i „nazwy osób
+  w UI” były już w kodzie. Naprawione już wcześniej (0.10.0): 500 po usuniętej przekąsce, wyczyszczona waga
+  sztuki, szablon z innego slotu.
+- 2026-12-03: **E16d bramka ZALICZONA** (`~/dev/garmin-spike/write_probe.py`, venv `.venv`, tokeny w `.state/`,
+  `garminconnect==0.3.21`, koła musllinux dla amd64 i aarch64 są). Logowanie z MFA przeszło; `add_body_composition`
+  przyjęte (sourceType `INDEX_SCALE`; odczyt: weight/muscleMass w g, boneMass w g, bodyFat/bodyWater w %,
+  visceralFat); drugie wysłanie z tym samym czasem NIE tworzy duplikatu; usuwanie po `samplePk` działa, po sondzie
+  0 wpisów jak przed. `date` w odczycie = czas lokalny, `timestampGMT` poprawny; w E16e podawać czas ze strefą.
+  Logowanie dwuetapowe działa między procesami: stan z `return_on_mfa` zapisany jako JSON → `resume_login`.
+
+## Dopisane do E16c: „mięśnie” z Zepp to kilogramy
+`muscle_pct` w `body_measurement` (z `muscleRate`) to masa mięśni w kg, nie % (sprawdzone na pomiarze:
+waga − tłuszcz − kości = wartość), a wykres składu ciała podpisuje ją jako %. W E16c: przejrzeć wszystkie użycia
+`muscle_pct`; wykres pokazuje mięśnie % = kg / waga (albo osobno w kg, jeśli skala by się zlewała), podpis zgodny
+z danymi; bez migracji (nazwa kolumny zostaje, komentarz w kodzie). W E16e do Garmina `muscle_mass` = ta wartość
+wprost (kg), `bone_mass` = `bone_kg`, `percent_hydration` = `water_pct`, `visceral_fat_rating` = `visceral`,
+`basal_met` = `bmr_kcal`, `bmi`, `metabolic_age`.
