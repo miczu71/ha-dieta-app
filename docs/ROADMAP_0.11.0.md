@@ -40,9 +40,9 @@ pojawia się w Garmin Connect w ≤6 h, ostatnie 90 dni doładowane bez duplikat
 ### E16b — Cookidoo: różnicowa wysyłka + wspólna blokada (sonnet-worker, „ryzyko”)
 - `cookidoo_push.py:203-283` `_sync`: porównaj obecne nasze pozycje z docelowymi — usuń tylko zbędne,
   dodaj tylko brakujące; odhaczone zostają. Kalendarz bez zmian w zachowaniu.
-- Jedna blokada `import_lock` (`pipeline.py:360`, `web/app.py:187`) także wokół zapisu planu
-  (`web/plan.py` generuj/wymień/zatwierdź/cofnij → `store.save_plan` `store.py:2174`) i pusha Cookidoo;
-  bez zakleszczenia (push poza blokadą katalogu, jeśli trzyma własną — opisać kolejność w kodzie).
+- Blokady (decyzja usera 2026-12-03, zmienia pierwotny zapis): `import_lock` (`pipeline.py:360`,
+  `web/app.py:187`) obejmuje wszystko, co gada z Cookidoo — import, wyszukiwanie i wysyłkę planu (czeka w tle).
+  Zapisy planu (`web/plan.py`) dostają własny `plan_lock` i działają także w trakcie importu.
 - DONE: testy różnicy (odhaczona pozycja zostaje, zbędna znika, brakująca dochodzi) i testu blokady.
 
 ### E16c — historia Garmina w Profilach (haiku-worker)
@@ -127,6 +127,38 @@ po biegu usuń katalog z `/dev/shm`. TDD: najpierw test czerwony.
 DONE: testy pkt 1–6 czerwone→zielone (istniejące testy używające `/` jako Profili przenieś na `/profile`),
 cały pytest + ruff check + ruff format --check + mypy czyste; raport z liczbą testów.
 NIE RÓB: migracji, zmian w `cookidoo_push.py`, `config.yaml`/wersji, CHANGELOG, commitów.
+
+## Wykonawca E16b (kontrakt)
+
+Ścieżki względem `dieta/app/`. Testy jak w kontrakcie E16a (basetemp `/dev/shm/e16b-$$`). TDD.
+
+1. `src/dieta/cookidoo_push.py` `_sync`: pozycje listy różnicowo. Jeden odczyt `client.items()` (po `_adopt`):
+   nasze wiersze `item` (z `_removable`), których pozycji już nie ma w chmurze → kasuj tylko wiersz; obecne
+   dopasuj po nazwie z chmury do docelowych `names` (z krotnością, `Counter`) → dopasowane zostają (pozycja
+   i wiersz nietknięte, więc odhaczenie przeżywa); niedopasowane nasze → usuń (wiersz znika po udanym
+   usunięciu); brakujące docelowe → dodaj (z mechanizmem `PENDING_PREFIX` jak dziś; `before` = pozycje obecne
+   po usunięciu). `push=False`, plan niezatwierdzony i miniony tydzień: cel pusty, więc usuwane wszystkie nasze.
+   Cudze pozycje (bez naszego wiersza) nigdy nie są usuwane ani liczone jako nasze. Kalendarz: zachowanie bez
+   zmian (usuń nasze od dziś, dodaj aktualne). Zaktualizuj docstringi.
+2. `CookidooPusher.__init__`: nowy parametr `cloud_lock: threading.Lock | None = None` (None = własny).
+   `sync` trzyma kolejno `self._lock` (jeden sync naraz), potem `cloud_lock` (blokująco), przez całą pracę
+   z Cookidoo i zapis meta. Opisz w komentarzu kolejność i brak zakleszczenia (import i katalog biorą tylko
+   `cloud_lock`). Stan „sending” obejmuje czekanie (już tak jest przez `submit`).
+3. `src/dieta/web/app.py`: pusher dostaje `cloud_lock=import_lock`.
+4. `src/dieta/web/catalog.py`: `BUSY_MESSAGE` = „Trwa import albo wysyłka do Cookidoo, spróbuj za chwilę.”;
+   sprawdź grepem inne miejsca, które mówią „Trwa import” przy tej blokadzie (np. dodawanie przepisu).
+5. `src/dieta/web/plan.py`: jeden `plan_lock = threading.Lock()` w `make_plan_router`, wokół sprawdzenia i zapisu
+   planu w `generate`, `approve`, `swap`, `undo` (w `undo` także odczyt `approved(week)`). Zadania w tle
+   (push) uruchamiają się poza blokadą. `resend` nie pisze planu.
+
+Testy: odhaczona (niezmieniona) pozycja zachowuje id przy ponownym syncu; zbędna znika; brakująca dochodzi;
+dwie jednakowe nazwy / zmniejszona krotność; cudza pozycja o tej samej nazwie zostaje; `sync` czeka, gdy
+`cloud_lock` jest zajęty, i kończy po zwolnieniu; `create_app` daje pusherowi tę samą blokadę co importowi
+(wyszukiwanie w katalogu w trakcie wysyłki → komunikat zajętości); dwa równoległe `POST /plan/generuj` na
+pusty tydzień nie kończą się 500 (test czerwony bez `plan_lock`); zapis planu działa przy zajętym `import_lock`.
+
+DONE: testy czerwone→zielone, cały pytest + ruff check + ruff format --check + mypy czyste; raport z liczbą testów.
+NIE RÓB: migracji, zmian w `sources/cookidoo.py`, `cookidoo.py`, `config.yaml`/wersji, CHANGELOG, commitów.
 
 ## Log
 - 2026-12-03: **E16a ZROBIONE** (`5aed601`): haiku-worker urwał się na limicie tur, dokończył sonnet-worker;
