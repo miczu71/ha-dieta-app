@@ -21,7 +21,7 @@ def test_migration_from_v11(tmp_path: Path) -> None:
     store = Store(path)
     assert (tmp_path / "dieta.sqlite.pre-v12").exists()
     with sqlite3.connect(path) as check:
-        assert check.execute("PRAGMA user_version").fetchone()[0] == 15
+        assert check.execute("PRAGMA user_version").fetchone()[0] == 16
         tables = {r[0] for r in check.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert {"zepp_account", "body_measurement"} <= tables
         assert check.execute("SELECT source FROM weight").fetchone()[0] == "manual"

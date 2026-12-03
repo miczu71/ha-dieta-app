@@ -6,6 +6,7 @@ import asyncio
 import logging
 
 from . import push
+from .garmin_write import GarminWriteService
 from .names import person_name
 from .settings import Settings
 from .store import PERSON_IDS, Store
@@ -48,18 +49,27 @@ def run_once(
     return results
 
 
-async def _loop(service: ZeppService, store: Store, settings: Settings) -> None:
+async def _loop(
+    service: ZeppService, store: Store, settings: Settings, writer: GarminWriteService | None = None
+) -> None:
     await asyncio.sleep(FIRST_DELAY_S)
     while True:
         try:
             await asyncio.to_thread(run_once, service, store, settings)
         except Exception as exc:  # noqa: BLE001 — pętla tła ma przeżyć; logujemy tylko typ (bez tokenów)
             log.warning("sync Zepp zakończony błędem: %s", type(exc).__name__)
+        if writer is not None:  # także po nieudanym syncu: zaległe ważenia czekają w bazie
+            try:
+                await asyncio.to_thread(writer.run_all)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("zapis do Garmina zakończony błędem: %s", type(exc).__name__)
         await asyncio.sleep(INTERVAL_S)
 
 
-def start(service: ZeppService, store: Store, settings: Settings) -> asyncio.Task[None] | None:
-    """Pętla tła; ``None``, gdy konto Zepp albo ``zepp_sync`` wyłączone."""
+def start(
+    service: ZeppService, store: Store, settings: Settings, writer: GarminWriteService | None = None
+) -> asyncio.Task[None] | None:
+    """Pętla tła (po syncu Zepp wysyłka do Garmina); ``None``, gdy konto Zepp albo ``zepp_sync`` wyłączone."""
     if not (settings.zepp_enabled and settings.zepp_sync):
         return None
-    return asyncio.create_task(_loop(service, store, settings))
+    return asyncio.create_task(_loop(service, store, settings, writer))

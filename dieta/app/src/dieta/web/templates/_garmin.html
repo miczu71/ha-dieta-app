@@ -1,4 +1,4 @@
-{# Historia aktywności i sekcja „Konto Garmin” jednej osoby. Dane: c (karta), garmin_views[c.person_id] (GarminView — bez klucza i tokenu). #}
+{# Historia aktywności, „Konto Garmin” i „Zapis ważeń do Garmina” jednej osoby. Dane: c (karta), garmin_views i garmin_write_views[c.person_id] (bez kluczy i tokenów). #}
 {% macro icon(name) -%}
 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 {%- if name == 'link' %}<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
@@ -22,7 +22,10 @@
 </form>
 {% endmacro %}
 {% set gv = garmin_views[c.person_id] %}
-{% set gb = garmin_banner if garmin_banner and garmin_banner.pid == c.person_id else none %}
+{% set own = garmin_banner if garmin_banner and garmin_banner.pid == c.person_id else none %}
+{% set gb = own if own and not own.write else none %}
+{% set wb = own if own and own.write else none %}
+{% set gw = garmin_write_views[c.person_id] %}
 {% if c.activity_rows %}
   <h3 class="dz-eyebrow">Aktywność (Garmin)</h3>
   {{ c.activity_chart|safe }}
@@ -59,5 +62,37 @@
     <p class="dz-sub">Połącz konto, aby bilans uwzględniał kalorie spalone wg zegarka.</p>
     {% if gv.count > 0 %}<p class="dz-sub">Zapisanych dni: <span class="dz-num">{{ gv.count }}</span></p>{% endif %}
     {{ key_form(c.person_id) }}
+  {% endif %}
+</details>
+<details class="dz-details"{% if wb or gw.mfa or gw.status == 'relogin' %} open{% endif %}>
+  <summary>Zapis ważeń do Garmina</summary>
+  {% if wb %}<p class="{{ 'dz-err' if wb.kind == 'alert' else 'dz-note' }}" role="{{ wb.kind }}">{{ wb.text }}</p>{% endif %}
+  {% if gw.status == 'relogin' %}
+    <p class="dz-err" role="alert">Zaloguj się ponownie — Garmin odrzucił zapisane logowanie.</p>
+  {% elif not gw.status %}
+    <p class="dz-sub">Nowe ważenia z Zepp (i ostatnie 90 dni) trafią do Garmin Connect.</p>
+  {% endif %}
+  {% if gw.mfa %}
+    <form method="post" action="garmin-zapis/{{ c.person_id }}/mfa" class="dz-form" autocomplete="off">
+      <label>Kod weryfikacyjny<input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+      <button class="dz-btn" type="submit">Potwierdź kod</button>
+    </form>
+    {% if not gw.status %}<form method="post" action="garmin-zapis/{{ c.person_id }}/odlacz" class="dz-row"><button class="dz-btn dz-btn--ghost" type="submit">Anuluj</button></form>{% endif %}
+  {% elif gw.status != 'linked' %}
+    <form method="post" action="garmin-zapis/{{ c.person_id }}/login" class="dz-form" autocomplete="off">
+      <label>E-mail Garmin<input type="email" name="email" autocomplete="off" required></label>
+      <label>Hasło<input type="password" name="password" autocomplete="off" required></label>
+      <button class="dz-btn" type="submit">{{ icon('link') }} Zaloguj</button>
+    </form>
+    <p class="dz-note">Hasło nie jest zapisywane — w bazie zostają tylko tokeny sesji (nieoficjalne API Garmina).</p>
+  {% endif %}
+  {% if gw.status %}
+    <p class="dz-sub">Wysłane ważenia: <span class="dz-num">{{ gw.sent }}</span> · czekające: <span class="dz-num">{{ gw.waiting }}</span>{% if gw.last_push_ts %} · ostatnia wysyłka: {{ fmt_ts(gw.last_push_ts) }}{% endif %}</p>
+    {% if gw.sending %}<p class="dz-note">Trwa wysyłka.</p>{% endif %}
+    {% if gw.last_error %}<p class="dz-err" role="alert">Ostatni błąd: {{ gw.last_error }}</p>{% endif %}
+    <div class="dz-row">
+      {% if gw.status == 'linked' %}<form method="post" action="garmin-zapis/{{ c.person_id }}/wyslij"><button class="dz-btn" type="submit">{{ icon('refresh') }} Wyślij teraz</button></form>{% endif %}
+      <form method="post" action="garmin-zapis/{{ c.person_id }}/odlacz"><button class="dz-btn dz-btn--ghost" type="submit">{{ icon('unlink') }} Odłącz</button></form>
+    </div>
   {% endif %}
 </details>

@@ -25,6 +25,7 @@ from .. import garmin, nutrition, push, zepp
 from ..cookidoo_push import CookidooPusher
 from ..garmin_service import GarminService, GarminView
 from ..garmin_sync import start as start_garmin_sync
+from ..garmin_write import GarminWriteService, GarminWriteView
 from ..names import person_name, validate_name
 from ..pipeline import CookidooClientFactory, CrawlRunner, cookidoo_client_factory, default_crawl_runner
 from ..plan_service import monday, plan_config
@@ -185,6 +186,7 @@ def create_app(
     zepp_now: Callable[[], int] | None = None,
     garmin_http: garmin.Http | None = None,
     garmin_now: Callable[[], float] | None = None,
+    garmin_writer: GarminWriteService | None = None,
     cookidoo_pusher: CookidooPusher | None = None,
     cookidoo_client: CookidooClientFactory | None = None,
     import_lock: threading.Lock | None = None,
@@ -194,6 +196,7 @@ def create_app(
     garmin_service = GarminService(
         store, http=garmin_http or garmin.default_http, now=garmin_now or time.time
     )
+    writer = garmin_writer or GarminWriteService(store, settings)
     runner = sync_runner or default_runner(settings, store)
     import_lock = import_lock or threading.Lock()  # wspólna dla Cookidoo: import, katalog, zapis planu
     crawler = crawl_runner or default_crawl_runner(settings, store, import_lock)
@@ -209,13 +212,14 @@ def create_app(
             push_task = push.start(settings, store)
             if push_task is not None:
                 tasks.append(push_task)
-            zepp_task = start_zepp_sync(zepp_service, store, settings)
+            zepp_task = start_zepp_sync(zepp_service, store, settings, writer)
             if zepp_task is not None:
                 tasks.append(zepp_task)
             tasks.append(start_garmin_sync(garmin_service, store, settings))
         try:
             yield
         finally:
+            writer.stop()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -234,7 +238,7 @@ def create_app(
     app.include_router(make_lista_router(settings, store, templates))
     if settings.zepp_enabled:
         app.include_router(make_zepp_router(zepp_service))
-    app.include_router(make_garmin_router(garmin_service))
+    app.include_router(make_garmin_router(garmin_service, writer))
 
     @app.middleware("http")
     async def no_store(request: Request, call_next):  # type: ignore[no-untyped-def]
@@ -260,13 +264,16 @@ def create_app(
         n: str = "",
         p: str = "",
     ) -> Response:
-        def load() -> tuple[list[Card], dict[int, ZeppView] | None, dict[int, GarminView]]:
+        def load() -> tuple[
+            list[Card], dict[int, ZeppView] | None, dict[int, GarminView], dict[int, GarminWriteView]
+        ]:
             cards = [build_card(store, settings, pid) for pid in PERSON_IDS]
             views = {pid: zepp_service.view(pid) for pid in PERSON_IDS} if settings.zepp_enabled else None
             garmin_views = {pid: garmin_service.view(pid) for pid in PERSON_IDS}
-            return cards, views, garmin_views
+            write_views = {pid: writer.view(pid) for pid in PERSON_IDS}
+            return cards, views, garmin_views, write_views
 
-        cards, zepp_views, garmin_views = await run_in_threadpool(load)
+        cards, zepp_views, garmin_views, garmin_write_views = await run_in_threadpool(load)
         return templates.TemplateResponse(
             request,
             "profiles.html",
@@ -285,6 +292,7 @@ def create_app(
                 "zepp_views": zepp_views,
                 "zepp_banner": zepp_banner(zepp, n, p) if settings.zepp_enabled else None,
                 "garmin_views": garmin_views,
+                "garmin_write_views": garmin_write_views,
                 "garmin_banner": garmin_banner(garmin_code, n, p),
                 "fmt_ts": lambda ts: datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M"),
             },

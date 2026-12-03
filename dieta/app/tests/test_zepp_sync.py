@@ -195,3 +195,31 @@ def test_no_secrets_in_logs(
     text = caplog.text + repr(sender.sent)
     for secret in ("TOK-0", "TOK-1", "COOKIE-SECRET", PW, EMAIL):
         assert secret not in text
+
+
+@pytest.mark.parametrize("zepp_fails", [False, True])
+def test_loop_runs_garmin_writer_after_zepp(
+    svc: ZeppService, store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, zepp_fails: bool
+) -> None:
+    order: list[str] = []
+
+    def fake_run_once(*args: object) -> dict[int, str]:
+        order.append("zepp")
+        if zepp_fails:
+            raise RuntimeError("x")
+        return {}
+
+    class Writer:
+        def run_all(self) -> None:
+            order.append("garmin")
+            raise RuntimeError("x")  # błąd zapisu nie kończy pętli
+
+    async def sleep(seconds: float) -> None:
+        if len(order) >= 4:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(zepp_sync, "run_once", fake_run_once)
+    monkeypatch.setattr(zepp_sync.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(zepp_sync._loop(svc, store, _settings(tmp_path), Writer()))  # type: ignore[arg-type]
+    assert order == ["zepp", "garmin", "zepp", "garmin"]
