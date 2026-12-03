@@ -75,4 +75,6 @@ Etapy: pytest (RAM-dysk), ruff, mypy, verifier po workerze. Na żywo: jak w sekc
   Pytest: `cd dieta/app && uv run --extra dev pytest -q --basetemp=/dev/shm/<unikalny> -o tmp_path_retention_policy=failed`
   (`/dev/shm` ma 64 MB; bez tej opcji pełny bieg kończy się „disk is full”).
 - Drobne (świadomie): meta backfillu zostaje po rozłączeniu konta; pusta udana odpowiedź też go zamyka.
-- Następny: **E2** (UI, sekcja wyżej). Niewypchnięte.
+- E2 ✅ 2026-12-03: UI (odcienie `wc-l1..3`, linie `wc-ref`, kolumna „Cel”, cel w /dzis). verifier APPROVE,
+  1609 testów, ruff i mypy czyste, render 390/1280 px bez poziomego przewijania. Dzień niepełny w dymku: sama wartość.
+- Następny: **wydanie 0.12.0** (baza porównawcza `46a7d8e`).
