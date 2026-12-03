@@ -1,0 +1,129 @@
+# Dieta 0.11.0 — drobne błędy, „Dziś” jako start, historia Garmina, zapis ważeń do Garmina
+
+## Kontekst
+Po 0.10.0 zostały drobne błędy (część E10 naprawiona już w 0.10.0, sprawdzone w kodzie), a user chce:
+start na „Dziś”, zwinięty formularz ręcznej wagi, historię danych z Garmina w Profilach i automatyczny zapis
+ważeń z Zepp do Garmin Connect. Prośby „wiek z daty urodzenia” i „zmiana nazw osób w UI” są JUŻ zrobione
+(`targets.py:69` `age_on`, `web/app.py:289` `POST /person/{id}/name`) — tylko odnotować w ROADMAP.md.
+
+Repo: `/config/addons/ha-dieta-app` (gałąź `main`), kod `dieta/app/src/dieta/`, testy `dieta/app/tests/`
+(pytest z `--basetemp=/dev/shm/...`, notatka `reference_dieta_pytest_ramdisk`), wersja w `dieta/config.yaml`.
+Krok 0: skopiować ten plan do `docs/ROADMAP_0.11.0.md` (etapy, rollback, log).
+
+## Ustalenia z wywiadu (2026-12-03)
+- Zapis do Garmina: **automatyczny, nieoficjalny** (`garminconnect`, oficjalne API Personal tylko czyta).
+  Zakres: waga + skład ciała (`add_body_composition`). Wysyłka: nowe ważenia + **jednorazowo ostatnie 90 dni**
+  (z odstępami). Logowanie: formularz w karcie „Konto Garmin” (e-mail, hasło, MFA), hasło nie zapisywane,
+  w `/data` tylko tokeny; wygaśnięcie → push z prośbą o ponowne logowanie. Sonda na koncie osoby 1 za zgodą.
+- Historia Garmina: wykres 90 dni (spalone kcal, kroki) + zwinięta tabela 14 dni.
+- Cookidoo: naprawiamy oba „świadomie zostawione” (różnicowa wysyłka, wspólna blokada).
+- Menu: Dziś, Plan, Lista, Bilans, Co kupujemy, Katalog, Profile; `/` → Dziś; formularz wagi zawsze zwinięty.
+
+Sukces: po aktualizacji panel otwiera „Dziś”; Profile pokazują wykres/tabelę Garmina; nowe ważenie z Zepp
+pojawia się w Garmin Connect w ≤6 h, ostatnie 90 dni doładowane bez duplikatów; testy, ruff, mypy czyste.
+
+## Etapy (commity na `main`, jedno wydanie 0.11.0 na końcu)
+
+### E16a — drobne błędy + start „Dziś” (haiku-worker, jedna paczka)
+- `sources/cookidoo.py:245-280` `_targeted`: `CookidooAbort` przerywa tylko celowaną część i nie zostawia
+  klienta przerwanego dla zwykłego importu (świeży klient albo reset `_aborted`); test z fałszywym klientem,
+  który rzuca abort w zapytaniu celowanym, a potem `fetch` ma się udać.
+- `own_meals.py:523` `saved_template_name`: tytuł z szablonu tylko przy jawnym wczytaniu szablonu, nie przy
+  ręcznie wpisanej nazwie; `web/dzis.py` `log_template` (~l.379-420): strona błędu przekazuje `template_name`.
+- Limit łącznego czasu lookupu OFF/LLM w żądaniu (`nutrition_lookup.py` pętla ~l.338, deadline np. 20 s;
+  reszta zostaje „do uzupełnienia” jak dziś przy braku danych).
+- `web/app.py:237` `/` → redirect do `dzis` (względny, ingress); Profile pod nową trasą `/profile`
+  (sprawdzić wszystkie linki/redirecty do `./` — grep `RedirectResponse` i `href="./"`/`root`).
+  `web/templates/base.html:18-24` kolejność menu. `profiles.html:43` `<details>` bez `open`.
+- DONE: nowe testy czerwone→zielone, cały pytest + ruff + mypy czyste. NIE RÓB: migracji, zmian w Cookidoo push.
+
+### E16b — Cookidoo: różnicowa wysyłka + wspólna blokada (sonnet-worker, „ryzyko”)
+- `cookidoo_push.py:203-283` `_sync`: porównaj obecne nasze pozycje z docelowymi — usuń tylko zbędne,
+  dodaj tylko brakujące; odhaczone zostają. Kalendarz bez zmian w zachowaniu.
+- Jedna blokada `import_lock` (`pipeline.py:360`, `web/app.py:187`) także wokół zapisu planu
+  (`web/plan.py` generuj/wymień/zatwierdź/cofnij → `store.save_plan` `store.py:2174`) i pusha Cookidoo;
+  bez zakleszczenia (push poza blokadą katalogu, jeśli trzyma własną — opisać kolejność w kodzie).
+- DONE: testy różnicy (odhaczona pozycja zostaje, zbędna znika, brakująca dochodzi) i testu blokady.
+
+### E16c — historia Garmina w Profilach (haiku-worker)
+- `store.py` zapytanie `activity_days(person_id, since)` (jeśli brak, obok `store.py:1144-1183`);
+  `web/chart.py` `activity_chart(rows)` wzorem `body_chart` (`chart.py:54`): kcal spalone (pełne dni) + kroki,
+  90 dni, dzień niepełny wyróżniony; `_garmin.html` wykres + `<details>` z tabelą 14 dni
+  (dzień, kcal, aktywne, kroki, pełny/niepełny). Render 390 px bez poziomego przewijania.
+
+### E16d — sonda zapisu (ja, `~/dev/garmin-spike/write_probe.py`) — BRAMKA
+1. `pip download --only-binary=:all: --platform musllinux_1_2_x86_64 --python-version 3.12 garminconnect==0.3.21`
+   (czy `curl_cffi` ma koło na Alpine; inaczej plan B: zmiana bazy obrazu — wtedy stop i pytanie).
+2. Logowanie osoby 1: user uruchamia `! secret-run garmin-login -- python3 write_probe.py login` (e-mail/hasło
+   w nowym sekrecie przez skrypt `set_…_secret.sh`, MFA z klawiatury); tokeny do `.state/`.
+3. `add_body_composition` z ostatnim ważeniem osoby 1 (dziś, znacznik czasu testowy), odczyt `get_body_composition`
+   dla dnia, potem `delete_weigh_ins` → sprawdzić, że zniknęło. Zapisać: format znacznika czasu, strefa,
+   jednostki, czy ponowne wysłanie tego samego ts tworzy duplikat (wpływa na deduplikację).
+- Logowanie albo zapis padnie (Cloudflare/427/429) → STOP, raport do usera, E16e nie startuje.
+
+### E16e — zapis ważeń do Garmina (sonnet-worker, „ryzyko”: migracja, sekrety)
+- Zależność `garminconnect==0.3.21` (przypięta biblioteka, nie obraz) w `pyproject.toml`/`requirements.txt`.
+- Migracja v15: `garmin_write_account(person_id, tokens_json, status, last_error, linked_ts, backfill_done)`,
+  `garmin_weight_push(person_id, ts, pushed_ts, PRIMARY KEY(person_id, ts))`.
+- `garmin_write.py`: login dwuetapowy (`return_on_mfa` → stan w pamięci procesu z TTL 10 min, `resume_login`),
+  zapis tokenów, push pomiarów `body_measurement` (source zepp) bez wpisu w `garmin_weight_push`;
+  po połączeniu backfill 90 dni z odstępem (np. 10 s) i stop na 429/427 z ponowieniem przy kolejnym syncu.
+- Wywołanie po `zepp_sync.run_once` (`zepp_sync.py:20`); błąd autoryzacji → status `relogin` + push
+  (wzorzec `garmin_reconnect_pushed` z meta). Sekrety nigdy w logach/odpowiedziach (testy wycieku jak E13).
+- UI `_garmin.html`: „Zapis ważeń do Garmina” — formularz e-mail/hasło → pole MFA → stan (ostatni push,
+  liczba wysłanych, błąd, „Odłącz” = usuń tokeny).
+- DONE: testy z fałszywym klientem (dedup, backfill z limitem, 429, relogin, brak wycieku), cały pytest, ruff, mypy.
+
+### E16-release
+`simplify` → `code-review` (repo + `894eb20..HEAD`) ‖ silent-failure-hunter ‖ pr-test-analyzer ‖ security
+(general-purpose) → poprawki → `release` 0.11.0 (bump `dieta/config.yaml`, CHANGELOG, opublikowany release)
+→ aktualizacja przez Supervisor → weryfikacja na żywo → ROADMAP zamknięta, notatka pamięci.
+
+## Weryfikacja na żywo (po 0.11.0)
+- Ingress (Playwright-HA, 390 px i desktop): otwiera się „Dziś”, menu w nowej kolejności, Profile pod `/profile`,
+  formularz wagi zwinięty, wykres+tabela Garmina, konsola bez błędów.
+- Osoba 1 łączy zapis do Garmina w UI (MFA) → w bazie `garmin_weight_push` = liczba pomiarów z 90 dni;
+  Garmin Connect (odczyt `garminconnect` w sondzie) pokazuje te ważenia bez duplikatów.
+- Cookidoo: „Wyślij ponownie” nie zdejmuje odhaczonej pozycji (sprawdzenie z userem w aplikacji).
+- Nocny import 04.12: `last_crawl_error:cookidoo` pusty, licznik > 0.
+
+## Rollback
+Kod: `git revert` commitów etapu; wydanie: reinstalacja 0.10.0 z kopii add-onu (Supervisor robi kopię przy
+aktualizacji). Migracja v15 tylko dodaje tabele — 0.10.0 je ignoruje, ale downgrade v15→v14 niesprawdzony:
+przed aktualizacją kopia `dieta.db.pre-v15`. Zapis do Garmina: „Odłącz” w UI + unieważnienie tokenów w
+ustawieniach Garmin Connect; wysłane ważenia usuwalne w Connect.
+
+## Wykonawca E16a (kontrakt)
+
+Ścieżki względem `dieta/app/`. Testy (z `dieta/app`):
+`uv run --extra dev pytest -q -p no:cacheprovider --basetemp=/dev/shm/e16a-$$ -o tmp_path_retention_policy=failed`,
+potem `uv run --extra dev ruff check . && uv run --extra dev ruff format --check . && uv run --extra dev mypy`;
+po biegu usuń katalog z `/dev/shm`. TDD: najpierw test czerwony.
+
+1. `src/dieta/sources/cookidoo.py` (`_targeted`, `_call`/`_abort` w kliencie `src/dieta/cookidoo.py`):
+   zwykły `CookidooAbort` z zapytania celowanego nie może zostawić klienta przerwanego — kolejne `fetch`
+   przebiegu ma się udać. `CookidooLoginBlocked` bez zmian. Seam testu: fałszywy klient/transport, w którym
+   `search` z `ratings` rzuca abort, a potem `details` działa (zadbaj, by fałszywy klient odtwarzał stan
+   „przerwany” jak prawdziwy — test ma być czerwony przed poprawką).
+2. `src/dieta/web/dzis.py` + `src/dieta/web/templates/wpis.html`: tytuł wpisu bierze nazwę szablonu tylko
+   po jawnym „Wczytaj” (albo po „Zapisz jako szablon”). Dodaj ukryte pole `wczytany_szablon` (ustawiane przy GET
+   `?szablon=`, po zapisie szablonu, i przenoszone przez kolejne POST-y); tytuł = `om.saved_template_name(store,
+   wczytany)` tylko, gdy `clean_name(wczytany)` i `clean_name(nazwa_szablonu)` są równe bez względu na wielkość
+   liter. Ręcznie wpisana nazwa istniejącego szablonu → tytuł automatyczny jak bez szablonu.
+3. `src/dieta/web/dzis.py` `log_template` (`POST /dzis/szablon`): komunikat błędu zawiera nazwę szablonu
+   („Nic nie zapisano (szablon „X”). …”). `template_name` dalej NIE jest przekazywane (komentarz zostaje).
+4. `src/dieta/own_meals.py` `default_filler` / `src/dieta/nutrition_lookup.py` `fill_ingredient_nutrition`:
+   limit czasu w ścieżce żądania — nowy opcjonalny parametr `deadline_s` (None = bez limitu, nocny przebieg bez
+   zmian); po przekroczeniu (zegar wstrzykiwalny, `time.monotonic`) pozostałe składniki pomijają OFF i idą do LLM.
+   W `default_filler`: `deadline_s=20`, timeout LLM dla wartości składników 30 s (opisu posiłku nie ruszaj).
+5. `src/dieta/web/app.py`: `GET /` → `RedirectResponse("dzis", 303)`; strona Profili pod `GET /profile` (ta sama
+   funkcja, query bez zmian). Wszystkie przekierowania i linki prowadzące dziś na Profile przenieś na `profile`:
+   `_back` w app.py (`"../" * up + "profile?..."`), `web/account.py` `redirect` (`../../profile?...`),
+   `templates/dzis.html`, `plan.html`, `bilans.html` (`href="./"`), `base.html` link Profile. Sprawdź grepem
+   inne miejsca (np. testy, `push.py`). Względne adresy muszą działać pod prefiksem Ingress (bez wiodącego `/`).
+6. `templates/base.html` menu w kolejności: Dziś, Plan, Lista, Bilans, Co kupujemy, Katalog, Profile.
+   `templates/profiles.html` (~l.43): formularz ręcznej wagi `<details>` zawsze bez `open`.
+
+DONE: testy pkt 1–6 czerwone→zielone (istniejące testy używające `/` jako Profili przenieś na `/profile`),
+cały pytest + ruff check + ruff format --check + mypy czyste; raport z liczbą testów.
+NIE RÓB: migracji, zmian w `cookidoo_push.py`, `config.yaml`/wersji, CHANGELOG, commitów.
