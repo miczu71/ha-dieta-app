@@ -183,3 +183,33 @@ wprost (kg), `bone_mass` = `bone_kg`, `percent_hydration` = `water_pct`, `viscer
   czyste. Dopasowanie pozycji po dokładnej nazwie z chmury — **na żywo sprawdzić**, że Cookidoo nie zmienia nazw
   i że `get_additional_items` zwraca odhaczone (inaczej odhaczenia nadal znikną). Do recenzji wydania: czekający
   push zajmuje wątek puli Starlette; `test_web_cookidoo.py` importuje z innego modułu testów.
+
+## Wykonawca E16c (kontrakt)
+
+Ścieżki względem `dieta/app/`. Testy jak w kontrakcie E16a (basetemp `/dev/shm/e16c-$$`). TDD.
+
+1. Dane: `store.activity_days(person_id, start, end)` już istnieje — nie dodawaj zapytania. `web/app.py`
+   `Card`/`build_card`: `activity_chart: str` z ostatnich 90 dni (dziś włącznie) i `activity_rows` — ostatnie
+   14 dni z danymi, od najnowszego.
+2. `web/chart.py` `activity_chart(rows: list[ActivityDay]) -> str`: dwa osobne wykresy słupkowe SVG (bez
+   dwóch osi na jednym): spalone kcal (`burned_kcal`; dni bez danych pominięte) i kroki (`steps` not None
+   i `wellness`). Oś X po dacie (luki zostają lukami), oś Y od 0, podpisy max/0 i skrajne daty jak w
+   `weight_chart`, `role="img"` + `aria-label`. Dzień `complete=False` ma słupki z inną klasą CSS
+   (wyróżnienie w `static/*.css`, zmiennymi motywu). Każdy wykres ma krótki podpis HTML (co pokazuje,
+   że wyróżniony = dzień niepełny). Brak danych → pusty ciąg; seria bez danych → tylko drugi wykres.
+3. `templates/_garmin.html`: przed `<details>` „Konto Garmin” (widoczne bez rozwijania, tylko gdy są dane,
+   niezależnie od stanu połączenia) wykresy i zwinięty `<details class="dz-details">` „Ostatnie 14 dni”
+   z `table.dz-table`: Dzień, Spalone kcal, Aktywne, Kroki, Stan (pełny/niepełny). Brak wartości jak w
+   istniejącej tabeli pomiarów (`f1`/myślnik, kcal i kroki jako liczby całkowite). Bez poziomego
+   przewijania przy 390 px.
+4. „Mięśnie” z Zepp to kilogramy: `body_measurement.muscle_pct` (z `muscleRate`) przechowuje masę mięśni
+   w kg. Bez migracji i bez zmiany nazwy kolumny/pola; dodaj komentarz przy schemacie, w `BodyRow`
+   i w `body.py`. `web/chart.py` `body_chart`: mięśnie % = kg / `weight_kg` * 100 z tego samego pomiaru
+   (pomiar bez wagi lub z wagą ≤ 0 nie daje punktu mięśni). Tabela w `profiles.html` (~l.89-95): kolumna
+   „Mięśnie %” pokazuje wyliczony %, w nawiasie kg = wartość z bazy; bez wagi sam „— (X kg)”. Popraw
+   istniejący test/dane testowe, jeśli zakładały procenty. Sprawdź grepem inne użycia `muscle`.
+
+DONE: testy czerwone→zielone (wykres: pusty, dzień niepełny wyróżniony, dzień bez zegarka pominięty,
+90-dniowe okno; strona `/profile` z danymi i bez; tabela max 14 wierszy; mięśnie kg→% w wykresie i tabeli),
+cały pytest + ruff check + ruff format --check + mypy czyste; raport z liczbą testów.
+NIE RÓB: migracji, zmian w Cookidoo, `config.yaml`/wersji, CHANGELOG, commitów.
