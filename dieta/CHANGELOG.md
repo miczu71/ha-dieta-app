@@ -1,5 +1,13 @@
 # Dziennik zmian
 
+## 0.12.0 — ocena dni na wykresach Garmina
+
+- Kroki: słupki w trzech odcieniach względem celu dnia z Garmina (poniżej 50%, 50–99%, od 100%) i schodkowa linia celu, która pokazuje, jak zmieniał się w czasie.
+- Spalone kcal: trzy odcienie względem mediany z 28 poprzednich pełnych dni (poniżej 90%, 90–110%, powyżej 110%) i linia mediany. Przy mniej niż 14 pełnych dniach słupek jest szary.
+- Cel kroków widać też na „Dziś” („kroki: X / Y”) i w tabeli 14 dni (kolumna „Cel”).
+- Pierwsza synchronizacja po aktualizacji jednorazowo pobiera 120 dni historii.
+- Migracja bazy v17 (kopia `dieta.db.pre-v17` przed migracją).
+
 ## 0.11.1 — dymki na wykresach Garmina
 
 - Najechanie albo stuknięcie w dzień na wykresie spalonych kcal i kroków pokazuje datę i wartość.
