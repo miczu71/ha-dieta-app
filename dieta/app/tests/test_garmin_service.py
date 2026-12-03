@@ -2,6 +2,7 @@
 
 import json
 import logging
+import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -9,7 +10,7 @@ import pytest
 from garmin_fakes import DAY, KEY, NOW, Clock, FakeGarmin, jwt, summaries
 
 from dieta.garmin import HttpResult
-from dieta.garmin_service import GarminService, Outcome, reconnect_pushed_key
+from dieta.garmin_service import GarminService, Outcome, backfill_key, reconnect_pushed_key
 from dieta.store import GarminAccount, Store
 
 PID = 1
@@ -42,14 +43,16 @@ def _linked(svc: GarminService) -> None:
 # --- połączenie ------------------------------------------------------------------------------------
 
 
-def test_connect_ok_links_and_fetches_31_days(svc: GarminService, store: Store, fake: FakeGarmin) -> None:
+def test_connect_ok_links_and_fetches_backfill_range(
+    svc: GarminService, store: Store, fake: FakeGarmin
+) -> None:
     result = svc.connect(PID, f"  {KEY}  ")
     assert result == Outcome("ok", 2)
     acc = store.garmin_account(PID)
     assert acc is not None and acc.status == "linked" and acc.api_key == KEY
     assert fake.exchanged_keys == [KEY]
     today = date.fromtimestamp(NOW)
-    start = (today - timedelta(days=30)).isoformat()
+    start = (today - timedelta(days=120)).isoformat()
     assert fake.queries == [{"startDate": start, "endDate": today.isoformat()}]
     rows = {r.day: r.complete for r in store.activity_days(PID, date.min, date.max)}
     assert rows == {today - timedelta(days=1): True, today: False}
@@ -119,7 +122,7 @@ def test_401_after_fresh_exchange_means_reconnect(svc: GarminService, store: Sto
 
 
 @pytest.mark.parametrize("later_days", [0, 10, 90])
-def test_sync_always_fetches_30_days_back(
+def test_sync_after_backfill_fetches_30_days_back(
     svc: GarminService, fake: FakeGarmin, clock: Clock, later_days: int
 ) -> None:
     _linked(svc)
@@ -129,6 +132,86 @@ def test_sync_always_fetches_30_days_back(
     today = date.fromtimestamp(NOW + later_days * DAY)
     start = (today - timedelta(days=30)).isoformat()
     assert fake.queries[before:] == [{"startDate": start, "endDate": today.isoformat()}]
+
+
+# --- jednorazowy backfill (v17) ---------------------------------------------------------------------
+
+
+def _unsynced_account(store: Store, person_id: int = PID) -> None:
+    """Konto sprzed 0.12.0: połączone, bez znacznika backfillu."""
+    store.save_garmin_account(GarminAccount(person_id, KEY, None, None, "linked", None, None))
+
+
+def _starts(fake: FakeGarmin) -> list[int]:
+    return [
+        (date.fromisoformat(q["endDate"]) - date.fromisoformat(q["startDate"])).days for q in fake.queries
+    ]
+
+
+def test_first_sync_backfills_120_days_once(svc: GarminService, store: Store, fake: FakeGarmin) -> None:
+    _unsynced_account(store)
+    assert store.get_meta(backfill_key(PID)) is None
+    assert svc.sync(PID).code == "ok"
+    assert store.get_meta(backfill_key(PID)) == "1"
+    assert svc.sync(PID).code == "ok"
+    assert _starts(fake) == [120, 30]
+
+
+def test_backfill_is_per_person(svc: GarminService, store: Store, fake: FakeGarmin) -> None:
+    _unsynced_account(store)
+    _unsynced_account(store, 2)
+    svc.sync(PID)
+    assert store.get_meta(backfill_key(2)) is None
+    svc.sync(2)
+    assert _starts(fake) == [120, 120]
+    assert backfill_key(2) == "garmin_backfill_v17:2"
+
+
+@pytest.mark.parametrize("status", [401, 429, 500])
+def test_failed_fetch_keeps_backfill_pending(
+    svc: GarminService, store: Store, fake: FakeGarmin, status: int
+) -> None:
+    _unsynced_account(store)
+    fake.summary_res = [HttpResult(status, ""), HttpResult(status, "")]
+    assert svc.sync(PID).code != "ok"
+    assert store.get_meta(backfill_key(PID)) is None
+    fake.summary_res = []
+    store.set_garmin_status(PID, "linked")
+    fake.queries.clear()
+    assert svc.sync(PID).code == "ok"
+    assert _starts(fake) == [120]
+
+
+def test_failed_write_keeps_backfill_pending(
+    svc: GarminService, store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _unsynced_account(store)
+
+    def boom(*args: object) -> None:
+        raise sqlite3.OperationalError("synthetic")
+
+    monkeypatch.setattr(store, "upsert_activity_days", boom)
+    with pytest.raises(sqlite3.OperationalError):
+        svc.sync(PID)
+    assert store.get_meta(backfill_key(PID)) is None
+
+
+def test_disconnect_during_backfill_keeps_it_pending(
+    svc: GarminService, store: Store, fake: FakeGarmin
+) -> None:
+    _unsynced_account(store)
+    fake.on_summary = lambda: store.delete_garmin_account(PID)
+    assert svc.sync(PID) == Outcome("not_connected")
+    assert store.get_meta(backfill_key(PID)) is None
+
+
+def test_sync_stores_steps_goal(svc: GarminService, store: Store, fake: FakeGarmin) -> None:
+    day = date.fromtimestamp(NOW) - timedelta(days=1)
+    row = {"calendarDate": day.isoformat(), "movement": {"steps": {"value": 4210, "goal": 4610}}}
+    fake.summary_res = [HttpResult(200, json.dumps({"data": [row]}))]
+    assert svc.connect(PID, KEY).code == "ok"
+    [stored] = store.activity_days(PID, day, day)
+    assert (stored.steps, stored.steps_goal) == (4210, 4610)
 
 
 # --- dzień pełny ------------------------------------------------------------------------------------

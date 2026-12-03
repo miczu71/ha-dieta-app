@@ -97,6 +97,7 @@ class PersonDayLog:
     burned_partial: bool = False  # dzień niedomknięty
     burned_until: str | None = None  # HH:MM, tylko dla cząstkowego
     steps: int | None = None
+    steps_goal: int | None = None  # dzienny cel kroków z Garmina
     active_minutes: int | None = None
 
 
@@ -392,6 +393,7 @@ def _with_burned(person: PersonDayLog, activity: ActivityDay | None) -> PersonDa
         burned_partial=not activity.complete,
         burned_until=None if activity.complete else _until_time(activity.data_until),
         steps=activity.steps,
+        steps_goal=activity.steps_goal,
         active_minutes=activity.active_minutes,
     )
 

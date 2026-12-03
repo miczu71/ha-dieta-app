@@ -33,7 +33,7 @@ def test_migration_v14_to_v15_keeps_data_adds_tables_and_backs_up(tmp_path: Path
     store = Store(path)
 
     with sqlite3.connect(path) as check:
-        assert check.execute("PRAGMA user_version").fetchone()[0] == len(_MIGRATIONS) == 16
+        assert check.execute("PRAGMA user_version").fetchone()[0] == len(_MIGRATIONS) == 17
         tables = {row[0] for row in check.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert {"garmin_account", "activity_day"} <= tables
     assert store.latest_weight(1) == 80.0
@@ -41,6 +41,40 @@ def test_migration_v14_to_v15_keeps_data_adds_tables_and_backs_up(tmp_path: Path
     assert store.activity_days(1, date(2026, 12, 1), date(2026, 12, 2)) == []
     with sqlite3.connect(path.with_name(path.name + ".pre-v15")) as old:
         assert old.execute("PRAGMA user_version").fetchone()[0] == 14
+
+
+def test_migration_v16_to_v17_adds_steps_goal_and_backs_up(tmp_path: Path) -> None:
+    path = tmp_path / "v16.db"
+    conn = sqlite3.connect(path)
+    for version, script in enumerate(_MIGRATIONS[:16], start=1):
+        conn.executescript(f"BEGIN;{script}PRAGMA user_version = {version};COMMIT;")
+    conn.execute(
+        "INSERT INTO activity_day (person_id, day, total_kcal, steps, wellness, complete, synced_ts) "
+        "VALUES (1, '2026-12-01', 2400, 9000, 1, 1, 5)"
+    )
+    conn.commit()
+    conn.close()
+
+    store = Store(path)
+
+    with sqlite3.connect(path) as check:
+        assert check.execute("PRAGMA user_version").fetchone()[0] == len(_MIGRATIONS) == 17
+    day = date(2026, 12, 1)
+    [row] = store.activity_days(1, day, day)
+    assert (row.total_kcal, row.steps, row.steps_goal) == (2400, 9000, None)
+    with sqlite3.connect(path.with_name(path.name + ".pre-v17")) as old:
+        assert old.execute("PRAGMA user_version").fetchone()[0] == 16
+        columns = {r[1] for r in old.execute("PRAGMA table_info(activity_day)")}
+        assert "steps_goal" not in columns
+
+
+def test_steps_goal_roundtrip_and_overwrite(tmp_path: Path) -> None:
+    store = Store(tmp_path / "d.db")
+    day = date(2026, 12, 1)
+    for goal in (4610, 6500, None):
+        row = _day(day, steps_goal=goal)
+        store.upsert_activity_days(1, [row])
+        assert store.activity_days(1, day, day) == [row]
 
 
 def test_account_roundtrip_upserts_and_hides_secrets_in_repr(tmp_path: Path) -> None:

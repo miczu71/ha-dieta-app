@@ -296,8 +296,9 @@ def _activity(
     until: str | None = None,
     steps: int | None = 9000,
     minutes: int | None = 45,
+    goal: int | None = None,
 ) -> ActivityDay:
-    return ActivityDay(day, total, None, None, steps, minutes, wellness, until, complete, 0)
+    return ActivityDay(day, total, None, None, steps, minutes, wellness, until, complete, 0, goal)
 
 
 def _link(store: Store, person_id: int = 1, status: str = "linked") -> None:
@@ -334,6 +335,16 @@ def test_garmin_closed_day_and_second_person_untouched(tmp_path: Path) -> None:
     assert w1 is not None and w2 is not None
     assert [d.burned_kcal for d in w1.days] == [2400, None, None, None, None, None, None]
     assert (w2.garmin, w2.burned_kcal, w2.burned_days) == (False, None, 0)
+
+
+@pytest.mark.parametrize(("wellness", "expected"), [(True, 7500), (False, None)])
+def test_garmin_steps_goal_follows_steps(tmp_path: Path, wellness: bool, expected: int | None) -> None:
+    store, settings = _setup(tmp_path)
+    _link(store)
+    store.upsert_activity_days(1, [_activity(WEEK, wellness=wellness, goal=7500)])
+    p1, p2 = rz.day_log(store, settings, WEEK, TODAY).people
+    assert p1 is not None and p2 is not None
+    assert (p1.steps_goal, p2.steps_goal) == (expected, None)
 
 
 def test_garmin_account_without_rows(tmp_path: Path) -> None:

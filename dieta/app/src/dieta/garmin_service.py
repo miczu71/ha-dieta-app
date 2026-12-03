@@ -18,6 +18,7 @@ from .store import ActivityDay, GarminAccount, Store
 from .targets import tdee_off_key
 
 WINDOW_DAYS = 30
+BACKFILL_DAYS = 120  # jednorazowo po migracji v17: cel kroków dla historii wykresów
 TOKEN_MARGIN_S = 60
 
 log = logging.getLogger(__name__)
@@ -25,6 +26,10 @@ log = logging.getLogger(__name__)
 
 def reconnect_pushed_key(person_id: int) -> str:
     return f"garmin_reconnect_pushed:{person_id}"
+
+
+def backfill_key(person_id: int) -> str:
+    return f"garmin_backfill_v17:{person_id}"
 
 
 class _Detached(Exception):
@@ -151,7 +156,8 @@ class GarminService:
             return Outcome("reconnect")
         now_ts = self._now()
         today = date.fromtimestamp(now_ts)
-        start = today - timedelta(days=WINDOW_DAYS)
+        backfill = not self._store.get_meta(backfill_key(person_id))
+        start = today - timedelta(days=BACKFILL_DAYS if backfill else WINDOW_DAYS)
         try:
             days = self._fetch(person_id, acc, start, today)
         except _Detached:
@@ -171,6 +177,7 @@ class GarminService:
                 active_kcal=d.active_kcal,
                 bmr_kcal=d.bmr_kcal,
                 steps=d.steps,
+                steps_goal=d.steps_goal,
                 active_minutes=d.active_minutes,
                 wellness=d.wellness,
                 data_until=d.data_until,
@@ -182,6 +189,9 @@ class GarminService:
         try:
             self._require(person_id, acc.api_key)
             self._store.upsert_activity_days(person_id, rows)
+            if backfill:
+                self._require(person_id, acc.api_key)
+                self._store.set_meta(backfill_key(person_id), "1")
             self._require(person_id, acc.api_key)
             self._store.set_garmin_last_sync(person_id, synced)
             self._require(person_id, acc.api_key)

@@ -61,7 +61,7 @@ def _day_row(**overrides: Any) -> dict[str, Any]:
         "calendarDate": "2030-01-02",
         "includesWellnessData": True,
         "calories": {"burnedTotal": 2500, "burnedActive": 400, "burnedResting": 2100},
-        "movement": {"steps": {"value": 8000}},
+        "movement": {"steps": {"value": 8000, "goal": 6500}},
         "intensityMinutes": {"moderate": 20, "vigorous": 5},
         "wellnessChronology": {"endTimestampLocal": "2030-01-02T23:59:00"},
     }
@@ -189,6 +189,7 @@ def test_daily_summaries_maps_fields() -> None:
         active_kcal=400,
         bmr_kcal=2100,
         steps=8000,
+        steps_goal=6500,
         active_minutes=25,
         wellness=True,
         data_until="2030-01-02T23:59:00",
@@ -289,10 +290,36 @@ def test_missing_sections_are_none() -> None:
         active_kcal=None,
         bmr_kcal=None,
         steps=None,
+        steps_goal=None,
         active_minutes=None,
         wellness=False,
         data_until=None,
     )
+
+
+@pytest.mark.parametrize(
+    ("goal", "expected"),
+    [
+        (4610, 4610),
+        (4609.6, 4610),
+        (0, None),
+        (0.4, None),
+        (None, None),
+        (-1, None),
+        ("4610", None),
+        (True, None),
+    ],
+)
+def test_steps_goal_parsed_and_zero_means_missing(goal: Any, expected: int | None) -> None:
+    row = _day_row(movement={"steps": {"value": 100, "goal": goal}})
+    (day,) = garmin.daily_summaries(TOKEN, START, END, http=Fake(R(200, {"data": [row]})))
+    assert (day.steps, day.steps_goal) == (100, expected)
+
+
+def test_steps_goal_absent_is_none() -> None:
+    row = _day_row(movement={"steps": {"value": 100}})
+    (day,) = garmin.daily_summaries(TOKEN, START, END, http=Fake(R(200, {"data": [row]})))
+    assert day.steps_goal is None
 
 
 def test_non_dict_section_is_none() -> None:

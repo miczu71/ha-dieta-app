@@ -24,7 +24,7 @@ def test_migration_v15_to_v16_adds_tables_and_backs_up(tmp_path: Path) -> None:
     store = Store(path)
 
     with sqlite3.connect(path) as check:
-        assert check.execute("PRAGMA user_version").fetchone()[0] == len(_MIGRATIONS) == 16
+        assert check.execute("PRAGMA user_version").fetchone()[0] == len(_MIGRATIONS) == 17
         tables = {row[0] for row in check.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert {"garmin_write_account", "garmin_weight_push"} <= tables
     assert store.latest_weight(1) == 80.0

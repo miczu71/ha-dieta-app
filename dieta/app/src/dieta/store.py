@@ -389,10 +389,14 @@ _MIGRATIONS: list[str] = [
         PRIMARY KEY (person_id, ts)
     );
     """,
+    # v17 (0.12.0): dzienny cel kroków z Garmina.
+    """
+    ALTER TABLE activity_day ADD COLUMN steps_goal INTEGER;
+    """,
 ]
 # migracje v8 (Frisco), v9 (Biedronka), v10 (nazwy), v11 (data ur.), v12 (Zepp), v13 (własne posiłki),
-# v14 (Cookidoo), v15 (Garmin), v16 (zapis do Garmina): kopia bazy przed startem
-BACKUP_BEFORE_VERSIONS = (8, 9, 10, 11, 12, 13, 14, 15, 16)
+# v14 (Cookidoo), v15 (Garmin), v16 (zapis do Garmina), v17 (cel kroków): kopia bazy przed startem
+BACKUP_BEFORE_VERSIONS = (8, 9, 10, 11, 12, 13, 14, 15, 16, 17)
 
 
 @dataclass(frozen=True)
@@ -469,6 +473,7 @@ class ActivityDay:
     data_until: str | None
     complete: bool
     synced_ts: int
+    steps_goal: int | None = None
 
     @property
     def burned_kcal(self) -> int | None:

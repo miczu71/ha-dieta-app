@@ -74,6 +74,7 @@ class GarminDay:
     active_kcal: int | None  # calories.burnedActive
     bmr_kcal: int | None  # calories.burnedResting
     steps: int | None  # movement.steps.value
+    steps_goal: int | None  # movement.steps.goal; 0 = brak celu
     active_minutes: int | None  # intensityMinutes.moderate + vigorous
     wellness: bool  # includesWellnessData is True
     data_until: str | None  # wellnessChronology.endTimestampLocal, napis bez zmian
@@ -233,6 +234,7 @@ def _day(row: object) -> GarminDay | None:
         active_kcal=_num(_get(row, "calories", "burnedActive")),
         bmr_kcal=_num(_get(row, "calories", "burnedResting")),
         steps=_num(_get(row, "movement", "steps", "value")),
+        steps_goal=_num(_get(row, "movement", "steps", "goal")) or None,
         active_minutes=sum(minutes) if minutes else None,
         wellness=row.get("includesWellnessData") is True,
         data_until=until if isinstance(until, str) else None,
