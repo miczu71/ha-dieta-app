@@ -1,0 +1,17 @@
+{# Historia aktywności z Garmina jednej osoby. Dane: c (karta). #}
+{% macro num(v) %}{{ v if v is not none else '–' }}{% endmacro %}
+{% if c.activity_rows %}
+  <h3 class="dz-eyebrow">Aktywność (Garmin)</h3>
+  {{ c.activity_chart|safe }}
+  <details class="dz-details">
+    <summary>Ostatnie 14 dni</summary>
+    <table class="dz-table">
+      <thead><tr><th>Dzień</th><th>Spalone kcal</th><th>Aktywne</th><th>Kroki</th><th>Stan</th></tr></thead>
+      <tbody>
+      {% for r in c.activity_rows %}
+        <tr><td class="dz-num">{{ r.day.strftime('%d.%m') }}</td><td>{{ num(r.burned_kcal) }}</td><td>{{ num(r.active_kcal) }}</td><td>{{ num(r.steps) }}</td><td>{{ 'pełny' if r.complete else 'niepełny' }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </details>
+{% endif %}

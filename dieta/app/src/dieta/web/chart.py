@@ -8,6 +8,7 @@ from ..store import ActivityDay, BodyRow
 
 W, H = 600, 180
 PAD_L, PAD_R, PAD_T, PAD_B = 40, 12, 12, 24
+TIP_H = 26  # miejsce nad wykresem słupkowym na dymek z wartością
 
 
 def _path(pts: list[tuple[float, float]]) -> str:
@@ -96,19 +97,27 @@ def body_chart(rows: list[BodyRow]) -> str:
     )
 
 
-def _bar_chart(bars: list[tuple[date, int, bool]], d0: date, d1: date, label: str) -> str:
-    """SVG słupkowy: (dzień, wartość, pełny); oś X po dacie ``d0``..``d1``, oś Y od zera."""
+def _bar_chart(bars: list[tuple[date, int, bool]], d0: date, d1: date, label: str, value: str) -> str:
+    """SVG słupkowy: (dzień, wartość, pełny); oś X po dacie ``d0``..``d1``, oś Y od zera.
+
+    Najechanie albo stuknięcie w kolumnę dnia pokazuje dymek ``value`` (wzór z ``{}``), samym CSS.
+    """
     hi = max(v for _, v, _ in bars)
     pw, ph = W - PAD_L - PAD_R, H - PAD_T - PAD_B
     slot = pw / ((d1 - d0).days + 1)
     width = min(slot * 0.8, 24.0)
 
-    def rect(d: date, v: int, complete: bool) -> str:
-        x = PAD_L + slot * (d - d0).days + (slot - width) / 2
+    def column(d: date, v: int, complete: bool) -> str:
+        left = PAD_L + slot * (d - d0).days
+        x = left + (slot - width) / 2
         h = ph * v / (hi or 1)
         cls = "wc-bar" if complete else "wc-bar wc-bar-partial"
+        tip = f"{d.strftime('%d.%m')} · {value.format(v)}" + ("" if complete else " (niepełny)")
         return (
+            '<g class="wc-b" tabindex="-1">'
+            f'<rect class="wc-hit" x="{left:.1f}" y="{PAD_T}" width="{slot:.1f}" height="{ph}"/>'
             f'<rect x="{x:.1f}" y="{H - PAD_B - h:.1f}" width="{width:.1f}" height="{h:.1f}" class="{cls}"/>'
+            f'<text x="{W - PAD_R}" y="-4" class="wc-tip" text-anchor="end">{tip}</text></g>'
         )
 
     labels = (
@@ -118,9 +127,9 @@ def _bar_chart(bars: list[tuple[date, int, bool]], d0: date, d1: date, label: st
         f'<text x="{W - PAD_R}" y="{H - 6}" class="wc-t" text-anchor="end">{d1.strftime("%d.%m")}</text>'
     )
     return (
-        f'<svg viewBox="0 0 {W} {H}" class="wc" role="img" aria-label="{label}">'
+        f'<svg viewBox="0 {-TIP_H} {W} {H + TIP_H}" class="wc" role="img" aria-label="{label}">'
         f'<line x1="{PAD_L}" y1="{H - PAD_B}" x2="{W - PAD_R}" y2="{H - PAD_B}" class="wc-ax"/>'
-        f"{''.join(rect(*b) for b in bars)}{labels}</svg>"
+        f"{''.join(column(*b) for b in bars)}{labels}</svg>"
     )
 
 
@@ -133,13 +142,13 @@ def activity_chart(rows: list[ActivityDay]) -> str:
         return ""
     d0, d1 = min(days), max(days)  # wspólna oś: oba wykresy pokazują te same daty jeden pod drugim
     parts = []
-    for bars, label, caption in (
-        (kcal, "Wykres spalonych kcal na dzień", "Spalone kcal na dzień"),
-        (steps, "Wykres kroków na dzień", "Kroki na dzień"),
+    for bars, label, caption, value in (
+        (kcal, "Wykres spalonych kcal na dzień", "Spalone kcal na dzień", "{} kcal"),
+        (steps, "Wykres kroków na dzień", "Kroki na dzień", "kroki {}"),
     ):
         if bars:
             parts.append(
-                f'<div class="dz-chart">{_bar_chart(bars, d0, d1, label)}</div>'
+                f'<div class="dz-chart">{_bar_chart(bars, d0, d1, label, value)}</div>'
                 f'<p class="dz-sub">{caption} (ostatnie 90 dni); wyróżniony słupek: dzień niepełny.</p>'
             )
     return "".join(parts)

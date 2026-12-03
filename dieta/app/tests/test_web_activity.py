@@ -91,6 +91,23 @@ def test_activity_chart_zero_steps_does_not_divide_by_zero() -> None:
     assert len(_svgs(activity_chart([_day(DAY, None, 0)]))) == 1
 
 
+def test_activity_bars_show_value_on_hover_and_tap() -> None:
+    html = activity_chart([_day(DAY - timedelta(days=1), 2526, 9850), _day(DAY, 743, 133, complete=False)])
+    kcal, steps = _svgs(html)
+    assert re.findall(r'<text [^>]*class="wc-tip"[^>]*>(.*?)</text>', kcal) == [
+        "19.11 · 2526 kcal",
+        "20.11 · 743 kcal (niepełny)",
+    ]
+    assert re.findall(r'<text [^>]*class="wc-tip"[^>]*>(.*?)</text>', steps) == [
+        "19.11 · kroki 9850",
+        "20.11 · kroki 133 (niepełny)",
+    ]
+    # stuknięcie daje fokus, ale 90 słupków nie wchodzi do kolejki Tab; pole trafienia na całą wysokość
+    assert kcal.count('<g class="wc-b" tabindex="-1">') == 2
+    heights = re.findall(r'<rect class="wc-hit" [^>]*height="([\d.]+)"', kcal)
+    assert len(heights) == 2 and heights[0] == heights[1]
+
+
 def test_card_uses_90_day_window_and_14_newest_rows(tmp_path: Path) -> None:
     store = _store(tmp_path)
     today = date.today()
@@ -129,6 +146,10 @@ def test_profile_page_shows_charts_and_table_without_linked_account(tmp_path: Pa
     assert html.count("Ostatnie 14 dni") == 1  # druga osoba bez danych
     assert "wc-bar wc-bar-partial" in html
     assert html.index("wc-bar") < html.index("<summary>Konto Garmin</summary>")
+    # aktywność razem z tabelą stoi nad ręcznym wpisem wagi
+    assert html.index("<summary>Ostatnie 14 dni</summary>") < html.index(
+        "<summary>Wpisz wagę ręcznie</summary>"
+    )
     assert html.index("<summary>Ostatnie 14 dni</summary>") < html.index("<summary>Konto Garmin</summary>")
     assert '<details class="dz-details">\n    <summary>Ostatnie 14 dni</summary>' in html
     table = html.split("<summary>Ostatnie 14 dni</summary>")[1].split("</table>")[0]

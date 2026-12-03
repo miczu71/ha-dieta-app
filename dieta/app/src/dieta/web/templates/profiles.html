@@ -39,6 +39,7 @@
   <p class="dz-sub">Punkty: wpisy, linia: średnia 7 dni (ostatnie 90 dni).</p>{% else %}<p class="dz-sub">Brak wpisów wagi.</p>{% endif %}
   {% if c.body_chart %}<div class="dz-chart">{{ c.body_chart|safe }}</div>
   <p class="dz-sub">Tłuszcz % (linia ciągła) i mięśnie % (przerywana), ostatnie 90 dni.</p>{% endif %}
+  {% include "_activity.html" %}
   <details class="dz-details" data-weight-form="{{ c.person_id }}">
     <summary>Wpisz wagę ręcznie</summary>
     <form method="post" action="weight/{{ c.person_id }}" class="dz-row">
