@@ -355,7 +355,8 @@ def cookidoo_client_factory(settings: Settings, store: Store) -> Callable[[], Co
 def default_crawl_runner(settings: Settings, store: Store, lock: threading.Lock | None = None) -> CrawlRunner:
     """Prawdziwy potok (sieć, LLM z opcji); jeden przebieg naraz (nocny i ręczny nie nakładają się).
 
-    ``lock`` współdzielony z ręcznym wyszukiwaniem i dodawaniem z Cookidoo (``web.catalog``).
+    ``lock`` współdzielony z ręcznym wyszukiwaniem i dodawaniem (``web.catalog``)
+    oraz wysyłką planu do Cookidoo.
     """
     import_lock = lock or threading.Lock()
     store.forget_cookidoo_account(

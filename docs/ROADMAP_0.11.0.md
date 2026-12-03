@@ -179,3 +179,7 @@ waga − tłuszcz − kości = wartość), a wykres składu ciała podpisuje ją
 z danymi; bez migracji (nazwa kolumny zostaje, komentarz w kodzie). W E16e do Garmina `muscle_mass` = ta wartość
 wprost (kg), `bone_mass` = `bone_kg`, `percent_hydration` = `water_pct`, `visceral_fat_rating` = `visceral`,
 `basal_met` = `bmr_kcal`, `bmi`, `metabolic_age`.
+- 2026-12-03: **E16b ZROBIONE** (`8c6b1aa`): sonnet-worker, verifier APPROVE; pełny pytest 1451 passed, ruff i mypy
+  czyste. Dopasowanie pozycji po dokładnej nazwie z chmury — **na żywo sprawdzić**, że Cookidoo nie zmienia nazw
+  i że `get_additional_items` zwraca odhaczone (inaczej odhaczenia nadal znikną). Do recenzji wydania: czekający
+  push zajmuje wątek puli Starlette; `test_web_cookidoo.py` importuje z innego modułu testów.
