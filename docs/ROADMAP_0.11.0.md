@@ -218,3 +218,67 @@ NIE RÓB: migracji, zmian w Cookidoo, `config.yaml`/wersji, CHANGELOG, commitów
 - 2026-12-03: **E16c ZROBIONE** (`8fe08ee`): sonnet-worker + nagłówek „Aktywność (Garmin)”, verifier APPROVE;
   pełny pytest 1464 passed, ruff i mypy czyste; render 390 px bez przewijania. Mięśnie: kg z bazy → % wagi
   (`BodyRow.muscle_share_pct`). Niewypchnięte.
+
+## Wykonawca E16e (kontrakt)
+
+Ścieżki względem `dieta/app/`, chyba że podano inaczej. Testy jak w kontrakcie E16a (basetemp stały
+`/dev/shm/e16e`, katalogów nie kasuj). TDD. Biblioteka do czytania:
+`/home/claude/dev/garmin-spike/.venv/lib/python3.12/site-packages/garminconnect` (0.3.21); wzorzec wywołań:
+`/home/claude/dev/garmin-spike/write_probe.py`. Żadnych prawdziwych połączeń z Garminem.
+
+1. Zależność: `garminconnect==0.3.21` w `pyproject.toml` i `../requirements.txt`; `uv lock`.
+2. `store.py`: migracja **v16** (v15 to E13c), `BACKUP_BEFORE_VERSIONS` + 16. Tylko nowe tabele:
+   `garmin_write_account(person_id PK CHECK IN (1,2), tokens_json TEXT NOT NULL, status 'linked'|'relogin',
+   last_error TEXT, linked_ts INTEGER NOT NULL, last_push_ts INTEGER, backfill_done INTEGER NOT NULL DEFAULT 0)`,
+   `garmin_weight_push(person_id, ts, pushed_ts, PRIMARY KEY(person_id, ts))`. Metody Store w stylu sekcji Garmin.
+   Odłączenie kasuje konto i wiersze `garmin_weight_push` tej osoby (ponowne wysłanie tego samego czasu nie
+   duplikuje w Garminie).
+3. `garmin_write_client.py`: cienki adapter nad biblioteką za `Protocol` (wstrzykiwalny w serwisie), własne
+   wyjątki `AuthFailed`, `RateLimited`, `WriteError`.
+   - Logowanie: `Garmin(email, password, return_on_mfa=True).login()`; `("needs_mfa", state)` → trzymamy tę
+     instancję i `state`; kod: `resume_login(state, code)`. Tokeny: `api.client.dumps()`.
+   - Wysyłka: `api = Garmin(); api.client.loads(tokens_json)` — NIE `api.login(tokens)` (błąd sieci przy
+     odświeżaniu wygląda tam jak złe dane logowania i robi dodatkowe zapytania o profil). Potem
+     `add_body_composition(iso_ze_strefą, weight=..., ...)`.
+   - Mapowanie błędów: `GarminConnectAuthenticationError` albo `exc.response.status_code` 401/403 → `AuthFailed`;
+     `GarminConnectTooManyRequestsError` albo status 429/427 → `RateLimited`; wszystko inne (także surowe wyjątki
+     `requests`) → `WriteError`. Odpowiedź z niepustym `detailedImportResult.failures` → `WriteError`.
+     Komunikaty wyjątków i logi: tylko typ i status, nigdy `str(exc)` z biblioteki, e-mail, hasło, tokeny, stan MFA.
+4. `garmin_write.py`: serwis.
+   - `login(pid, email, password)` → kody `w_ok` | `w_mfa` | `w_bad_login` | `w_rate` | `w_error`;
+     `mfa(pid, code)` → `w_ok` | `w_bad_code` (stan zostaje, można ponowić) | `w_expired` | `w_rate` | `w_error`.
+     Stan MFA tylko w pamięci procesu, TTL 10 min (zegar wstrzykiwalny). Hasło i e-mail nigdzie nie zapisywane.
+     Udane logowanie: zapis konta `linked`, `linked_ts=now` (przy ponownym logowaniu po `relogin` `linked_ts`
+     zostaje), czyszczenie meta o wysłanym pushu.
+   - `push_pending(pid)`: pomiary `body_measurement` z `source='zepp'`, `weight_kg` > 0,
+     `ts >= linked_ts - 90 dni`, bez wiersza w `garmin_weight_push`, od najstarszego. Odstęp 10 s między
+     wysyłkami (`sleep` wstrzykiwalny). Po każdej udanej: wiersz push, zapis aktualnych tokenów (refresh token
+     rotuje), `last_push_ts`. `RateLimited` → stop, status zostaje `linked`, `last_error`; `AuthFailed` → stop,
+     status `relogin`; `WriteError` → stop, `last_error` (ponowienie przy kolejnym przebiegu). Pełne przejście
+     kolejki → `backfill_done=1`, `last_error=NULL`. Jeden przebieg naraz w procesie (zajęty → wynik „busy”);
+     przed każdym zapisem sprawdź, czy konto nie zostało odłączone/podmienione (wzorzec `_Detached`
+     z `garmin_service.py`).
+   - Pola: `weight=weight_kg`, `percent_fat=fat_pct`, `percent_hydration=water_pct`, `bone_mass=bone_kg`,
+     `muscle_mass=muscle_pct` (to kg), `visceral_fat_rating=visceral`, `basal_met=bmr_kcal`, `bmi`,
+     `metabolic_age`; `None` zostaje `None`. Czas: `datetime.fromtimestamp(ts).astimezone().isoformat()`.
+5. Wywołanie w tle: w pętli `zepp_sync` po `run_once` Zeppa `push_pending` dla obu osób (błąd jednego nie
+   przerywa drugiego ani pętli Zepp); `status='relogin'` → jeden push przez `settings.push_notify`
+   („Zaloguj ponownie zapis do Garmina — <imię>”), flaga w meta, wzorzec `zepp_sync.run_once`. Po udanym
+   logowaniu/MFA i po przycisku „Wyślij teraz” wysyłka startuje w tle (nie blokuje żądania; backfill trwa
+   kilkanaście minut); jej `relogin` też daje push. Zadanie/wątek w tle nie może zginąć po cichu (log typu błędu).
+6. Web: trasy `POST /garmin-zapis/{person_id}/login|mfa|wyslij|odlacz` (dwa segmenty przed akcją, żeby
+   `account.redirect("garmin", ...)` trafiał pod Ingress na `profile`), banery z kodami `w_*` w `web/garmin.py`.
+   `_garmin.html`: osobne `<details class="dz-details">` „Zapis ważeń do Garmina” (otwarte przy banerze `w_*`,
+   MFA w toku albo `relogin`): formularz e-mail/hasło (z notką, że hasło nie jest zapisywane) → pole kodu MFA →
+   stan: ostatnia wysyłka, liczba wysłanych, czekających, błąd, „Wyślij teraz”, „Odłącz”. Widok bez tokenów.
+   Baner `w_*` nie otwiera sekcji „Konto Garmin” i odwrotnie. `DOCS.md` (add-on): krótki akapit o zapisie.
+
+Testy (fałszywy klient/biblioteka): dedup (drugi przebieg nic nie wysyła), okno 90 dni i źródło `manual`
+pomijane, odstęp między wysyłkami, 429 w środku kolejki i wznowienie, auth → `relogin` + jeden push, MFA: zły kod
+i ponowienie, wygasły stan, odłączenie w trakcie wysyłki, mapowanie błędów adaptera, rotacja tokenów zapisana,
+brak wycieku hasła/e-maila/tokenów/stanu MFA w HTML, adresach, logach i `last_error` (wzorzec
+`test_secrets_never_leak`), migracja v15→v16 z kopią `.pre-v16`.
+
+DONE: testy czerwone→zielone, cały pytest + ruff check + ruff format --check + mypy czyste; raport z liczbą testów.
+NIE RÓB: zmian w Cookidoo, `config.yaml`/wersji, CHANGELOG, commitów, prawdziwego logowania do Garmina,
+odczytu `~/.secrets` i `.state/`.
