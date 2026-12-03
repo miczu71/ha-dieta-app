@@ -197,9 +197,10 @@ def _history(end: date, n: int, kcal: int) -> list[ActivityDay]:
     return [_day(end - timedelta(days=i), kcal) for i in range(1, n + 1)]
 
 
-def _hist60() -> list[ActivityDay]:
-    """Historia do mediany: 60 dni przed DAY i sam DAY (dzień wykresu musi mieć swoją medianę)."""
-    return [*_history(DAY, 60, 2000), _day(DAY, 2000)]
+def _chart_with_history(rows: list[ActivityDay]) -> str:
+    """Wykres samych ``rows``; przed nimi 60 pełnych dni po 2000 kcal tylko do mediany."""
+    first = min(r.day for r in rows)
+    return activity_chart([*_history(first, 60, 2000), *rows], first)
 
 
 def _tips(svg: str) -> list[str]:
@@ -256,7 +257,7 @@ def test_rolling_median_even_count_uses_middle_average() -> None:
 
 def test_kcal_bars_get_levels_and_tooltips_vs_median() -> None:
     rows = [_day(DAY - timedelta(days=2), 2000), _day(DAY - timedelta(days=1), 2500), _day(DAY, 1500)]
-    kcal, _ = _svgs(activity_chart(rows, _hist60()))
+    kcal, _ = _svgs(_chart_with_history(rows))
     assert _bars(kcal) == ["wc-bar wc-l2", "wc-bar wc-l3", "wc-bar wc-l1"]
     assert _tips(kcal) == [
         "18.11 · 2000 kcal (+0% vs mediana)",
@@ -273,7 +274,7 @@ def test_kcal_without_median_stays_neutral() -> None:
 
 def test_partial_day_has_no_level_and_no_median_suffix() -> None:
     rows = [_day(DAY - timedelta(days=1), 2500), _day(DAY, 2500, complete=False)]
-    kcal, _ = _svgs(activity_chart(rows, _hist60()))
+    kcal, _ = _svgs(_chart_with_history(rows))
     assert _bars(kcal) == ["wc-bar wc-l3", "wc-bar wc-bar-partial"]
     assert _tips(kcal)[1] == "20.11 · 2500 kcal (niepełny)"
 
@@ -311,7 +312,7 @@ def test_goal_line_covers_scale() -> None:
 
 def test_median_line_is_drawn_for_days_with_median() -> None:
     rows = [_day(DAY - timedelta(days=1), 2500), _day(DAY, 2000)]
-    kcal, _ = _svgs(activity_chart(rows, _hist60()))
+    kcal, _ = _svgs(_chart_with_history(rows))
     assert kcal.count('class="wc-ref"') == 1
     assert ">2500<" in kcal  # skala obejmuje linię i słupki
 

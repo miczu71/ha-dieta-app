@@ -10,6 +10,10 @@ from ..store import ActivityDay, BodyRow
 W, H = 600, 180
 PAD_L, PAD_R, PAD_T, PAD_B = 40, 12, 12, 24
 TIP_H = 26  # miejsce nad wykresem słupkowym na dymek z wartością
+ACTIVITY_DAYS = 90  # okno wykresów aktywności z Garmina, z dzisiejszym dniem
+MEDIAN_DAYS = 28  # okno mediany spalonych kcal (dni przed ocenianym)
+MEDIAN_MIN_DAYS = 14  # mniej pełnych dni w oknie → dzień bez mediany
+Bar = tuple[date, int, str, str]  # dzień, wartość, klasa słupka, tekst dymka
 
 
 def _path(pts: list[tuple[float, float]]) -> str:
@@ -109,17 +113,20 @@ def steps_level(steps: int, goal: int | None) -> int | None:
     return 2
 
 
-def rolling_median(rows: list[ActivityDay], window: int = 28, min_days: int = 14) -> dict[date, int]:
-    """Mediana burned_kcal z pełnych dni w oknie [d-window, d-1] dla każdego dnia d z ``rows``.
+def rolling_median(rows: list[ActivityDay]) -> dict[date, int]:
+    """Mediana burned_kcal z pełnych dni w oknie [d-MEDIAN_DAYS, d-1] dla każdego dnia d z ``rows``.
 
-    Dzień d nie wchodzi do własnej mediany. Mniej niż ``min_days`` pełnych dni z kcal → dnia brak w wyniku.
+    Dzień d nie wchodzi do własnej mediany. Mniej niż ``MEDIAN_MIN_DAYS`` pełnych dni
+    z kcal → dnia brak w wyniku.
     Mediana zaokrąglona do całych kcal.
     """
     known = {r.day: r.burned_kcal for r in rows if r.complete and r.burned_kcal is not None}
     out: dict[date, int] = {}
     for d in {r.day for r in rows}:
-        vals = [known[d - timedelta(days=i)] for i in range(1, window + 1) if d - timedelta(days=i) in known]
-        if len(vals) >= min_days:
+        vals = [
+            known[d - timedelta(days=i)] for i in range(1, MEDIAN_DAYS + 1) if d - timedelta(days=i) in known
+        ]
+        if len(vals) >= MEDIAN_MIN_DAYS:
             out[d] = round(median(vals))
     return out
 
@@ -136,18 +143,18 @@ def kcal_level(v: int, median_kcal: int | None) -> int | None:
 
 
 def _bar_chart(
-    bars: list[tuple[date, int, str, str]],
+    bars: list[Bar],
     d0: date,
     d1: date,
     label: str,
-    ref: list[tuple[date, int]] | None = None,
+    ref: list[tuple[date, int]],
 ) -> str:
-    """SVG słupkowy: (dzień, wartość, klasa słupka, tekst dymka); oś X po dacie ``d0``..``d1``, oś Y od zera.
+    """SVG słupkowy; oś X po dacie ``d0``..``d1``, oś Y od zera.
 
-    ``ref``: opcjonalna linia odniesienia (schodkowa, po dniach z osi); przerwa w dniach = nowy podścieżka M.
+    ``ref``: linia odniesienia (schodkowa, po dniach z osi); przerwa w dniach = nowy podścieżka M.
     Najechanie albo stuknięcie w kolumnę dnia pokazuje dymek, samym CSS.
     """
-    ref = [(d, v) for d, v in (ref or []) if d0 <= d <= d1]
+    ref = [(d, v) for d, v in ref if d0 <= d <= d1]
     hi = max([v for _, v, _, _ in bars] + [v for _, v in ref])
     pw, ph = W - PAD_L - PAD_R, H - PAD_T - PAD_B
     slot = pw / ((d1 - d0).days + 1)
@@ -176,7 +183,7 @@ def _bar_chart(
             move = "L" if prev is not None and (d - prev).days == 1 else "M"
             segs.append(f"{move}{x0:.1f},{y(v):.1f} L{x0 + slot:.1f},{y(v):.1f}")
             prev = d
-        refpath = f'<path d="{" ".join(segs)}" class="wc-ref" fill="none"/>'
+        refpath = f'<path d="{" ".join(segs)}" class="wc-ref"/>'
 
     labels = (
         f'<text x="{PAD_L - 6}" y="{PAD_T + 4}" class="wc-t" text-anchor="end">{hi}</text>'
@@ -191,7 +198,7 @@ def _bar_chart(
     )
 
 
-def _bar(d: date, v: int, text: str, complete: bool, level: int | None) -> tuple[date, int, str, str]:
+def _bar(d: date, v: int, text: str, complete: bool, level: int | None) -> Bar:
     """Słupek dnia: niepełny bez oceny; pełny z poziomem (wc-l1..3) albo neutralny."""
     if not complete:
         cls = "wc-bar wc-bar-partial"
@@ -203,48 +210,37 @@ def _bar(d: date, v: int, text: str, complete: bool, level: int | None) -> tuple
     return d, v, cls, tip
 
 
-def activity_chart(rows: list[ActivityDay], history: list[ActivityDay] | None = None) -> str:
+def activity_chart(history: list[ActivityDay], since: date | None = None) -> str:
     """Dwa wykresy słupkowe z podpisami: spalone kcal i kroki; pusty ciąg, gdy brak danych.
 
-    ``rows``: dni wykresu. ``history``: dłuższa historia do mediany kcal (domyślnie ``rows``);
-    musi zawierać dni wykresu, bo mediana liczona jest dla dni tej listy.
+    Wykres pokazuje dni od ``since`` (domyślnie wszystkie); wcześniejsze służą tylko medianie kcal.
     """
-    kcal_rows = [r for r in rows if r.burned_kcal is not None]
-    steps_rows = [r for r in rows if r.worn_steps is not None]
-    days = [r.day for r in kcal_rows + steps_rows]
+    rows = [r for r in history if since is None or r.day >= since]
+    medians = rolling_median(history)
+
+    kcal_bars: list[Bar] = []
+    kcal_ref: list[tuple[date, int]] = []
+    steps_bars: list[Bar] = []
+    for r in rows:
+        if (v := r.burned_kcal) is not None:
+            med = medians.get(r.day)
+            text = f"{v} kcal"
+            if med is not None:
+                kcal_ref.append((r.day, med))
+                if r.complete:  # niepełny dzień bez oceny: sama wartość
+                    text += f" ({round((v - med) * 100 / med):+d}% vs mediana)"
+            kcal_bars.append(_bar(r.day, v, text, r.complete, kcal_level(v, med)))
+        if (steps := r.worn_steps) is not None:
+            goal = r.steps_goal
+            text = f"kroki {steps}"
+            if goal and r.complete:
+                text += f" / cel {goal} ({round(steps * 100 / goal)}%)"
+            steps_bars.append(_bar(r.day, steps, text, r.complete, steps_level(steps, goal)))
+    days = [b[0] for b in kcal_bars + steps_bars]
     if not days:
         return ""
     d0, d1 = min(days), max(days)  # wspólna oś: oba wykresy pokazują te same daty jeden pod drugim
-    medians = rolling_median(rows if history is None else history)
-
-    kcal_bars: list[tuple[date, int, str, str]] = []
-    kcal_ref: list[tuple[date, int]] = []
-    for r in kcal_rows:
-        v = r.burned_kcal
-        if v is None:
-            continue
-        med = medians.get(r.day)
-        text = f"{v} kcal"
-        if med is not None:
-            kcal_ref.append((r.day, med))
-            if r.complete:  # niepełny dzień bez oceny: sama wartość
-                text += f" ({round((v - med) * 100 / med):+d}% vs mediana)"
-        kcal_bars.append(_bar(r.day, v, text, r.complete, kcal_level(v, med)))
-
-    steps_bars: list[tuple[date, int, str, str]] = []
-    steps_ref: list[tuple[date, int]] = []
-    for r in rows:
-        if r.steps_goal:
-            steps_ref.append((r.day, r.steps_goal))
-    for r in steps_rows:
-        s = r.worn_steps
-        if s is None:
-            continue
-        goal = r.steps_goal
-        text = f"kroki {s}"
-        if goal and r.complete:  # niepełny dzień bez oceny: sama wartość
-            text += f" / cel {goal} ({round(s * 100 / goal)}%)"
-        steps_bars.append(_bar(r.day, s, text, r.complete, steps_level(s, goal)))
+    steps_ref = [(r.day, r.steps_goal) for r in rows if r.steps_goal]
 
     parts = []
     for bars, ref, label, caption in (
@@ -252,14 +248,16 @@ def activity_chart(rows: list[ActivityDay], history: list[ActivityDay] | None = 
             kcal_bars,
             kcal_ref,
             "Wykres spalonych kcal na dzień",
-            "Spalone kcal na dzień (ostatnie 90 dni). Kolory: &lt;90% / 90–110% / &gt;110% mediany "
-            "z 28 poprzednich pełnych dni, linia = mediana; wyróżniony słupek: dzień niepełny.",
+            f"Spalone kcal na dzień (ostatnie {ACTIVITY_DAYS} dni). "
+            f"Kolory: &lt;90% / 90–110% / &gt;110% mediany z {MEDIAN_DAYS} poprzednich pełnych dni, "
+            "linia = mediana; wyróżniony słupek: dzień niepełny.",
         ),
         (
             steps_bars,
             steps_ref,
             "Wykres kroków na dzień",
-            "Kroki na dzień (ostatnie 90 dni). Kolory: &lt;50% / 50–99% / ≥100% celu, linia = cel dnia; "
+            f"Kroki na dzień (ostatnie {ACTIVITY_DAYS} dni). "
+            "Kolory: &lt;50% / 50–99% / ≥100% celu, linia = cel dnia; "
             "wyróżniony słupek: dzień niepełny.",
         ),
     ):
