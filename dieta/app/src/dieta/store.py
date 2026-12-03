@@ -275,6 +275,7 @@ _MIGRATIONS: list[str] = [
         birth_date_approx = 1;
     """,
     # v12 (E8b): pomiary Zepp; ręczny wpis wagi wygrywa z importem (weight.source).
+    # body_measurement.muscle_pct mimo nazwy to masa mięśni w kg (Zepp ``muscleRate``).
     """
     ALTER TABLE weight ADD COLUMN source TEXT NOT NULL DEFAULT 'manual';
     CREATE TABLE zepp_account (
@@ -473,7 +474,7 @@ class BodyRow:
     source: str
     weight_kg: float | None = None
     fat_pct: float | None = None
-    muscle_pct: float | None = None
+    muscle_pct: float | None = None  # mimo nazwy: masa mięśni w kg (Zepp ``muscleRate``)
     water_pct: float | None = None
     bone_kg: float | None = None
     visceral: float | None = None
@@ -483,6 +484,13 @@ class BodyRow:
     body_score: float | None = None
     metabolic_age: float | None = None
     raw_json: str | None = None
+
+    @property
+    def muscle_share_pct(self) -> float | None:
+        """Mięśnie w % wagi z tego samego pomiaru; ``None`` bez masy mięśni albo dodatniej wagi."""
+        if self.muscle_pct is None or self.weight_kg is None or self.weight_kg <= 0:
+            return None
+        return self.muscle_pct / self.weight_kg * 100
 
 
 _BODY_COLUMNS = tuple(f.name for f in fields(BodyRow))

@@ -1,4 +1,4 @@
-{# Sekcja „Konto Garmin” jednej osoby. Dane: c (karta), garmin_views[c.person_id] (GarminView — bez klucza i tokenu). #}
+{# Historia aktywności i sekcja „Konto Garmin” jednej osoby. Dane: c (karta), garmin_views[c.person_id] (GarminView — bez klucza i tokenu). #}
 {% macro icon(name) -%}
 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 {%- if name == 'link' %}<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
@@ -6,6 +6,7 @@
 {%- else %}<path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"/><line x1="8" x2="8" y1="2" y2="5"/><line x1="2" x2="5" y1="8" y2="8"/><line x1="16" x2="16" y1="19" y2="22"/><line x1="19" x2="22" y1="16" y2="16"/>
 {%- endif %}</svg>
 {%- endmacro %}
+{% macro num(v) %}{{ v if v is not none else '–' }}{% endmacro %}
 {% macro key_form(pid) %}
 <form method="post" action="garmin/{{ pid }}/connect" class="dz-form" autocomplete="off">
   <label>Klucz Personal API Token<input type="password" name="api_key" autocomplete="off" required></label>
@@ -22,6 +23,21 @@
 {% endmacro %}
 {% set gv = garmin_views[c.person_id] %}
 {% set gb = garmin_banner if garmin_banner and garmin_banner.pid == c.person_id else none %}
+{% if c.activity_rows %}
+  <h3 class="dz-eyebrow">Aktywność (Garmin)</h3>
+  {{ c.activity_chart|safe }}
+  <details class="dz-details">
+    <summary>Ostatnie 14 dni</summary>
+    <table class="dz-table">
+      <thead><tr><th>Dzień</th><th>Spalone kcal</th><th>Aktywne</th><th>Kroki</th><th>Stan</th></tr></thead>
+      <tbody>
+      {% for r in c.activity_rows %}
+        <tr><td class="dz-num">{{ r.day.strftime('%d.%m') }}</td><td>{{ num(r.burned_kcal) }}</td><td>{{ num(r.active_kcal) }}</td><td>{{ num(r.steps) }}</td><td>{{ 'pełny' if r.complete else 'niepełny' }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </details>
+{% endif %}
 <details class="dz-details"{% if gb or gv.status == 'reconnect' %} open{% endif %}>
   <summary>Konto Garmin</summary>
   {% if gb %}<p class="{{ 'dz-err' if gb.kind == 'alert' else 'dz-note' }}" role="{{ gb.kind }}">{{ gb.text }}</p>{% endif %}

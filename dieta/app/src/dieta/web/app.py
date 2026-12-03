@@ -10,7 +10,7 @@ import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from importlib import metadata
 from pathlib import Path
 from typing import Literal, cast
@@ -30,12 +30,12 @@ from ..pipeline import CookidooClientFactory, CrawlRunner, cookidoo_client_facto
 from ..plan_service import monday, plan_config
 from ..planner import DISPLAY_SLOTS, SLOT_NAMES_PL
 from ..settings import Settings
-from ..store import PERSON_IDS, BodyRow, Profile, Store
+from ..store import PERSON_IDS, ActivityDay, BodyRow, Profile, Store
 from ..targets import KCAL_MAX, KCAL_MIN, kcal_suggestion, person_targets
 from ..zepp_service import ZeppService, ZeppView
 from ..zepp_sync import start as start_zepp_sync
 from .catalog import make_catalog_router
-from .chart import body_chart, weight_chart
+from .chart import activity_chart, body_chart, weight_chart
 from .dzis import make_dzis_router
 from .garmin import banner as garmin_banner
 from .garmin import make_garmin_router
@@ -74,6 +74,10 @@ def app_version() -> str:
         return "dev"
 
 
+ACTIVITY_DAYS = 90  # okno wykresów aktywności z Garmina, z dzisiejszym dniem
+ACTIVITY_TABLE_ROWS = 14
+
+
 @dataclass
 class Card:
     person_id: int
@@ -97,6 +101,8 @@ class Card:
     history_chart: str = ""
     body_rows: list[tuple[str, BodyRow]] = field(default_factory=list)
     own_slots: tuple[str, ...] = ()
+    activity_chart: str = ""
+    activity_rows: list[ActivityDay] = field(default_factory=list)  # najnowsze pierwsze
 
 
 def enabled_slots(settings: Settings) -> list[str]:
@@ -140,6 +146,11 @@ def build_card(store: Store, settings: Settings, person_id: int) -> Card:
         # TDEE z Garmina zmienia się co dzień: drobne różnice to szum, nie propozycja.
         min_diff = GARMIN_SUGGESTION_MIN_KCAL if target.tdee_source == "garmin" else 1
         card.suggestion = None if proposal is None or abs(proposal - target.kcal) < min_diff else proposal
+    today = date.today()
+    activity = store.activity_days(person_id, today - timedelta(days=ACTIVITY_DAYS - 1), today)
+    card.activity_chart = activity_chart(activity)
+    with_data = [r for r in activity if r.burned_kcal is not None or (r.wellness and r.steps is not None)]
+    card.activity_rows = list(reversed(with_data))[:ACTIVITY_TABLE_ROWS]
     body_rows = store.body_measurements(person_id)
     if body_rows:
         card.body_chart = body_chart(body_rows)

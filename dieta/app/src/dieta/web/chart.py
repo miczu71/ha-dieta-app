@@ -1,10 +1,10 @@
-"""Wykres wagi jako SVG renderowany po stronie serwera (bez JS)."""
+"""Wykresy (waga, skład ciała, aktywność) jako SVG renderowane po stronie serwera (bez JS)."""
 
 from __future__ import annotations
 
 from datetime import date, datetime
 
-from ..store import BodyRow
+from ..store import ActivityDay, BodyRow
 
 W, H = 600, 180
 PAD_L, PAD_R, PAD_T, PAD_B = 40, 12, 12, 24
@@ -56,14 +56,14 @@ def body_chart(rows: list[BodyRow]) -> str:
     dated = [
         (datetime.fromtimestamp(r.ts).date(), r)
         for r in rows
-        if r.fat_pct is not None or r.muscle_pct is not None
+        if r.fat_pct is not None or r.muscle_share_pct is not None
     ]
     if not dated:
         return ""
     last = max(d for d, _ in dated)
     dated = [(d, r) for d, r in dated if (last - d).days < BODY_DAYS]
     fat = [(d, float(r.fat_pct)) for d, r in dated if r.fat_pct is not None]
-    muscle = [(d, float(r.muscle_pct)) for d, r in dated if r.muscle_pct is not None]
+    muscle = [(d, r.muscle_share_pct) for d, r in dated if r.muscle_share_pct is not None]
     d0 = min(d for d, _ in dated)
     span = max((last - d0).days, 1)
     values = [v for _, v in fat + muscle]
@@ -94,3 +94,52 @@ def body_chart(rows: list[BodyRow]) -> str:
         f'<line x1="{PAD_L}" y1="{H - PAD_B}" x2="{W - PAD_R}" y2="{H - PAD_B}" class="wc-ax"/>'
         f"{line(fat, 'wc-line')}{line(muscle, 'wc-line wc-line-alt')}{labels}</svg>"
     )
+
+
+def _bar_chart(bars: list[tuple[date, int, bool]], d0: date, d1: date, label: str) -> str:
+    """SVG słupkowy: (dzień, wartość, pełny); oś X po dacie ``d0``..``d1``, oś Y od zera."""
+    hi = max(v for _, v, _ in bars)
+    pw, ph = W - PAD_L - PAD_R, H - PAD_T - PAD_B
+    slot = pw / ((d1 - d0).days + 1)
+    width = min(slot * 0.8, 24.0)
+
+    def rect(d: date, v: int, complete: bool) -> str:
+        x = PAD_L + slot * (d - d0).days + (slot - width) / 2
+        h = ph * v / (hi or 1)
+        cls = "wc-bar" if complete else "wc-bar wc-bar-partial"
+        return (
+            f'<rect x="{x:.1f}" y="{H - PAD_B - h:.1f}" width="{width:.1f}" height="{h:.1f}" class="{cls}"/>'
+        )
+
+    labels = (
+        f'<text x="{PAD_L - 6}" y="{PAD_T + 4}" class="wc-t" text-anchor="end">{hi}</text>'
+        f'<text x="{PAD_L - 6}" y="{H - PAD_B}" class="wc-t" text-anchor="end">0</text>'
+        f'<text x="{PAD_L}" y="{H - 6}" class="wc-t">{d0.strftime("%d.%m")}</text>'
+        f'<text x="{W - PAD_R}" y="{H - 6}" class="wc-t" text-anchor="end">{d1.strftime("%d.%m")}</text>'
+    )
+    return (
+        f'<svg viewBox="0 0 {W} {H}" class="wc" role="img" aria-label="{label}">'
+        f'<line x1="{PAD_L}" y1="{H - PAD_B}" x2="{W - PAD_R}" y2="{H - PAD_B}" class="wc-ax"/>'
+        f"{''.join(rect(*b) for b in bars)}{labels}</svg>"
+    )
+
+
+def activity_chart(rows: list[ActivityDay]) -> str:
+    """Dwa wykresy słupkowe z podpisami: spalone kcal i kroki; pusty ciąg, gdy brak danych."""
+    kcal = [(r.day, r.burned_kcal, r.complete) for r in rows if r.burned_kcal is not None]
+    steps = [(r.day, r.steps, r.complete) for r in rows if r.wellness and r.steps is not None]
+    days = [b[0] for b in kcal + steps]
+    if not days:
+        return ""
+    d0, d1 = min(days), max(days)  # wspólna oś: oba wykresy pokazują te same daty jeden pod drugim
+    parts = []
+    for bars, label, caption in (
+        (kcal, "Wykres spalonych kcal na dzień", "Spalone kcal na dzień"),
+        (steps, "Wykres kroków na dzień", "Kroki na dzień"),
+    ):
+        if bars:
+            parts.append(
+                f'<div class="dz-chart">{_bar_chart(bars, d0, d1, label)}</div>'
+                f'<p class="dz-sub">{caption} (ostatnie 90 dni); wyróżniony słupek: dzień niepełny.</p>'
+            )
+    return "".join(parts)

@@ -91,7 +91,7 @@
       <thead><tr><th>Data</th><th>Waga</th><th>Tłuszcz %</th><th>Mięśnie %</th><th>Woda %</th><th>Trzewny</th></tr></thead>
       <tbody>
       {% for day, r in c.body_rows %}
-        <tr><td>{{ day }}</td><td>{{ f1(r.weight_kg) }}</td><td>{{ f1(r.fat_pct) }}</td><td>{{ f1(r.muscle_pct) }}{% if r.weight_kg is not none and r.muscle_pct is not none %} ({{ f1(r.weight_kg * r.muscle_pct / 100) }} kg){% endif %}</td><td>{{ f1(r.water_pct) }}</td><td>{{ f1(r.visceral) }}</td></tr>
+        <tr><td>{{ day }}</td><td>{{ f1(r.weight_kg) }}</td><td>{{ f1(r.fat_pct) }}</td><td>{% if r.muscle_pct is none %}–{% else %}{% if r.muscle_share_pct is none %}—{% else %}{{ f1(r.muscle_share_pct) }}{% endif %} ({{ f1(r.muscle_pct) }} kg){% endif %}</td><td>{{ f1(r.water_pct) }}</td><td>{{ f1(r.visceral) }}</td></tr>
       {% endfor %}
       </tbody>
     </table>

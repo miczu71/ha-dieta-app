@@ -22,7 +22,7 @@ def _to_row(record: BodyRecord) -> BodyRow:
         source="zepp",
         weight_kg=record.weight_kg,
         fat_pct=record.fat_pct,
-        muscle_pct=record.muscle_rate,
+        muscle_pct=record.muscle_rate,  # Zepp ``muscleRate`` to masa mięśni w kg, nie procent
         water_pct=record.water_pct,
         bone_kg=record.bone_kg,
         visceral=record.visceral,
