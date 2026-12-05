@@ -1,5 +1,9 @@
 # Dziennik zmian
 
+## 0.12.1 — nowa ikona w pasku bocznym
+
+- Ikona w pasku bocznym HA: `fav:fork-knife` zamiast `mdi:silverware-fork-knife`. Wymaga własnego zestawu ikon `fav:` w Home Assistant; bez niego pozycja menu nie ma ikony.
+
 ## 0.12.0 — ocena dni na wykresach Garmina
 
 - Kroki: słupki w trzech odcieniach względem celu dnia z Garmina (poniżej 50%, 50–99%, od 100%) i schodkowa linia celu, która pokazuje, jak zmieniał się w czasie.
