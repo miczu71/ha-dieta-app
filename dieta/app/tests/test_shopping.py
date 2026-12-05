@@ -275,7 +275,7 @@ def test_lines_carry_price_source_and_coverage_by_source_sums_to_coverage(tmp_pa
     assert (kurczak.source, kurczak.estimate, kurczak.promo_to) == ("receipt", False, None)
     assert kurczak.as_of is not None
     assert result.coverage_by_source == pytest.approx({"receipt": result.coverage})
-    plan = plan_cost(store, settings, WEEK)
+    plan = plan_cost(store, settings, WEEK, TODAY)
     assert plan.coverage_by_source == pytest.approx({"receipt": plan.coverage})
 
 
