@@ -7,6 +7,7 @@ co ``REFRESH_S`` wysyła wyłącznie zmiany.
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 import logging
 import os
@@ -71,7 +72,7 @@ def mqtt_service() -> dict[str, Any] | None:
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
             data = json.load(response).get("data")
-    except (OSError, ValueError) as exc:  # bez treści odpowiedzi: zawiera hasło brokera
+    except (OSError, ValueError, http.client.HTTPException) as exc:  # treść odpowiedzi ma hasło brokera
         log.warning("usługa MQTT niedostępna: %s", type(exc).__name__)
         return None
     return data if isinstance(data, dict) and data.get("host") else None

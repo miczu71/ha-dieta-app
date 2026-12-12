@@ -1,5 +1,9 @@
 # Dziennik zmian
 
+## 0.14.0 — encja „Ostatni udany import”
+
+- Nowa encja `sensor.dieta_last_ok`: kiedy ostatnio wszystkie połączone konta Garmin zsynchronizowały się bez błędu; atrybuty `last_attempt` i `last_error`. Wymaga brokera MQTT w Home Assistant.
+
 ## 0.13.1 — usunięte stare tokeny
 
 - Przy starcie add-on kasuje nieużywane już tokeny i ciasteczka Zepp oraz tokeny zapisu do Garmina, także z kopii bazy sprzed migracji w `/data`. Historia pomiarów zostaje. Po powrocie do 0.12.1 konta trzeba by połączyć od nowa.
