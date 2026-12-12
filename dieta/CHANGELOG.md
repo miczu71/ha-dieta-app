@@ -1,5 +1,11 @@
 # Dziennik zmian
 
+## 0.13.0 — waga z add-onu Weight Sync
+
+- Waga i skład ciała pochodzą z encji add-onu Weight Sync (co 15 minut); historia i wykresy zostają, ręczny wpis działa jak dotąd.
+- Usunięte: sekcje „Konto Zepp” i „Zapis ważeń do Garmina” oraz opcje `zepp_enabled` i `zepp_sync`. Jedno i drugie przejmuje Weight Sync. Odczyt kalorii i kroków z Garmina („Konto Garmin”) bez zmian.
+- Bez zależności `garminconnect`.
+
 ## 0.12.1 — nowa ikona w pasku bocznym
 
 - Ikona w pasku bocznym HA: `fav:fork-knife` zamiast `mdi:silverware-fork-knife`. Wymaga własnego zestawu ikon `fav:` w Home Assistant; bez niego pozycja menu nie ma ikony.

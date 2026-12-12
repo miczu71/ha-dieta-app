@@ -37,6 +37,7 @@
   <h3 class="dz-eyebrow">Waga</h3>
   {% if c.chart %}<div class="dz-chart">{{ c.chart|safe }}</div>
   <p class="dz-sub">Punkty: wpisy, linia: średnia 7 dni (ostatnie 90 dni).</p>{% else %}<p class="dz-sub">Brak wpisów wagi.</p>{% endif %}
+  <p class="dz-note">Waga i skład ciała przychodzą z add-onu Weight Sync (co 15 min); wagę można też wpisać ręcznie.</p>
   {% if c.body_chart %}<div class="dz-chart">{{ c.body_chart|safe }}</div>
   <p class="dz-sub">Tłuszcz % (linia ciągła) i mięśnie % (przerywana), ostatnie 90 dni.</p>{% endif %}
   {% include "_activity.html" %}
@@ -98,7 +99,6 @@
     </table>
   </details>
   {% endif %}
-  {% if zepp_views %}{% include "_zepp.html" %}{% endif %}
   {% include "_garmin.html" %}
 </section>
 {% endfor %}

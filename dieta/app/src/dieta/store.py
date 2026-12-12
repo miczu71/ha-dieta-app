@@ -23,6 +23,7 @@ from dieta.profile import IngredientStat
 from dieta.sources.base import Recipe
 from dieta.zakupy_client import CatalogItem, Purchase, ShelfItem
 
+WEIGHT_KG = (25.0, 400.0)  # przyjmowana waga: wpis ręczny i import
 PERSON_IDS = (1, 2)
 ING_PREFIX = "ing:"  # kod mapowania składnika przepisu (bez zakupu)
 CatalogStatus = Literal["rule", "ai", "pending", "approved", "excluded"]
@@ -423,19 +424,6 @@ class Profile:
 
 
 @dataclass(frozen=True)
-class ZeppAccount:
-    person_id: int
-    device_id: str
-    cookies_json: str = field(repr=False)
-    user_id: str | None
-    app_token: str | None = field(repr=False)
-    fuid: int | None
-    status: Literal["pending_otp", "linked", "reconnect"]
-    last_sync_ts: int | None
-    last_error: str | None
-
-
-@dataclass(frozen=True)
 class GarminAccount:
     person_id: int
     api_key: str = field(repr=False)
@@ -444,21 +432,6 @@ class GarminAccount:
     status: Literal["linked", "reconnect"]
     last_sync_ts: int | None
     last_error: str | None
-
-
-GarminWriteStatus = Literal["linked", "relogin"]
-
-
-@dataclass(frozen=True)
-class GarminWriteAccount:
-    """Konto do zapisu ważeń (nieoficjalne API); hasło ani e-mail nie są zapisywane."""
-
-    person_id: int
-    tokens_json: str = field(repr=False)
-    status: GarminWriteStatus
-    last_error: str | None
-    linked_ts: int  # pierwsze połączenie: od niego liczy się okno zaległych ważeń
-    last_push_ts: int | None
 
 
 @dataclass(frozen=True)
@@ -522,7 +495,6 @@ class BodyRow:
     impedance: float | None = None
     body_score: float | None = None
     metabolic_age: float | None = None
-    raw_json: str | None = None
 
     @property
     def muscle_share_pct(self) -> float | None:
@@ -533,14 +505,8 @@ class BodyRow:
 
 
 _BODY_COLUMNS = tuple(f.name for f in fields(BodyRow))
-_ZEPP_COLUMNS = tuple(f.name for f in fields(ZeppAccount))
 _GARMIN_COLUMNS = tuple(f.name for f in fields(GarminAccount))
 _ACTIVITY_COLUMNS = tuple(f.name for f in fields(ActivityDay))
-_GARMIN_PENDING = (
-    "FROM body_measurement b WHERE person_id = ? AND source = 'zepp' AND weight_kg > 0 AND ts >= ? "
-    "AND NOT EXISTS (SELECT 1 FROM garmin_weight_push p WHERE p.person_id = b.person_id AND p.ts = b.ts)"
-)
-_GARMIN_WRITE_COLUMNS = tuple(f.name for f in fields(GarminWriteAccount))
 _COOKIDOO_COLUMNS = tuple(f.name for f in fields(CookidooAccount))
 
 
@@ -1012,7 +978,7 @@ class Store:
             conn.execute(sql, (person_id, day.isoformat(), kg))
 
     def add_weight_if_not_manual(self, person_id: int, day: date, kg: float) -> bool:
-        """Zapis ``source='zepp'`` tylko gdy dnia nie ma albo wpis też pochodzi z Zepp."""
+        """Zapis ``source='zepp'`` (import z wagi) tylko gdy dnia nie ma albo wpis też pochodzi z importu."""
         _check_person(person_id)
         sql = (
             "INSERT INTO weight (person_id, day, kg, source) VALUES (?, ?, ?, 'zepp') "
@@ -1088,57 +1054,6 @@ class Store:
     def delete_cookidoo_push(self, ids: Iterable[int]) -> None:
         with closing(self._connect()) as conn, conn:
             conn.executemany("DELETE FROM cookidoo_push WHERE id = ?", [(i,) for i in ids])
-
-    # --- Zepp: konto i pomiary ciała (migracja v12) ---
-
-    def zepp_account(self, person_id: int) -> ZeppAccount | None:
-        _check_person(person_id)
-        sql = f"SELECT {', '.join(_ZEPP_COLUMNS)} FROM zepp_account WHERE person_id = ?"
-        with closing(self._connect()) as conn:
-            row = conn.execute(sql, (person_id,)).fetchone()
-        return None if row is None else ZeppAccount(*row)
-
-    def save_zepp_account(self, account: ZeppAccount) -> None:
-        _check_person(account.person_id)
-        placeholders = ", ".join("?" * len(_ZEPP_COLUMNS))
-        updates = ", ".join(f"{c} = excluded.{c}" for c in _ZEPP_COLUMNS[1:])
-        sql = (
-            f"INSERT INTO zepp_account ({', '.join(_ZEPP_COLUMNS)}) VALUES ({placeholders}) "
-            f"ON CONFLICT(person_id) DO UPDATE SET {updates}"
-        )
-        values = tuple(getattr(account, c) for c in _ZEPP_COLUMNS)
-        with closing(self._connect()) as conn, conn:
-            conn.execute(sql, values)
-
-    def delete_zepp_tokens(self, person_id: int) -> None:
-        _check_person(person_id)
-        with closing(self._connect()) as conn, conn:
-            conn.execute(
-                "UPDATE zepp_account SET cookies_json = '{}', app_token = NULL, status = 'reconnect'"
-                " WHERE person_id = ?",
-                (person_id,),
-            )
-
-    def purge_zepp(self, person_id: int) -> None:
-        """Kasuje pomiary i wagi z Zepp tej osoby (ręczne zostają) i zeruje kursor synchronizacji."""
-        _check_person(person_id)
-        with closing(self._connect()) as conn, conn:
-            conn.execute("DELETE FROM body_measurement WHERE person_id = ? AND source = 'zepp'", (person_id,))
-            conn.execute("DELETE FROM weight WHERE person_id = ? AND source = 'zepp'", (person_id,))
-            conn.execute("UPDATE zepp_account SET last_sync_ts = NULL WHERE person_id = ?", (person_id,))
-
-    def set_zepp_status(self, person_id: int, status: str, *, last_error: str | None = None) -> None:
-        _check_person(person_id)
-        with closing(self._connect()) as conn, conn:
-            conn.execute(
-                "UPDATE zepp_account SET status = ?, last_error = ? WHERE person_id = ?",
-                (status, last_error, person_id),
-            )
-
-    def set_zepp_last_sync(self, person_id: int, ts: int) -> None:
-        _check_person(person_id)
-        with closing(self._connect()) as conn, conn:
-            conn.execute("UPDATE zepp_account SET last_sync_ts = ? WHERE person_id = ?", (ts, person_id))
 
     # --- Garmin: konto i dni aktywności (migracja v15) ---
 
@@ -1236,97 +1151,7 @@ class Store:
         with closing(self._connect()) as conn:
             return int(conn.execute(sql, (person_id,)).fetchone()[0])
 
-    # --- Garmin: zapis ważeń (migracja v16) ---
-
-    def garmin_write_account(self, person_id: int) -> GarminWriteAccount | None:
-        _check_person(person_id)
-        sql = f"SELECT {', '.join(_GARMIN_WRITE_COLUMNS)} FROM garmin_write_account WHERE person_id = ?"
-        with closing(self._connect()) as conn:
-            row = conn.execute(sql, (person_id,)).fetchone()
-        if row is None:
-            return None
-        return GarminWriteAccount(**dict(zip(_GARMIN_WRITE_COLUMNS, row, strict=True)))
-
-    def save_garmin_write_account(self, account: GarminWriteAccount) -> None:
-        _check_person(account.person_id)
-        placeholders = ", ".join("?" * len(_GARMIN_WRITE_COLUMNS))
-        updates = ", ".join(f"{c} = excluded.{c}" for c in _GARMIN_WRITE_COLUMNS[1:])
-        sql = (
-            f"INSERT INTO garmin_write_account ({', '.join(_GARMIN_WRITE_COLUMNS)}) VALUES ({placeholders}) "
-            f"ON CONFLICT(person_id) DO UPDATE SET {updates}"
-        )
-        values = tuple(getattr(account, c) for c in _GARMIN_WRITE_COLUMNS)
-        with closing(self._connect()) as conn, conn:
-            conn.execute(sql, values)
-
-    def set_garmin_write_result(
-        self,
-        person_id: int,
-        *,
-        expected_tokens: str,
-        tokens: str,
-        status: GarminWriteStatus,
-        last_error: str | None,
-    ) -> bool:
-        """Wynik przebiegu, tylko gdy konto ma wciąż ``expected_tokens`` (nie odłączone, nie podmienione)."""
-        _check_person(person_id)
-        with closing(self._connect()) as conn, conn:
-            cursor = conn.execute(
-                "UPDATE garmin_write_account SET tokens_json = ?, status = ?, last_error = ? "
-                "WHERE person_id = ? AND tokens_json = ?",
-                (tokens, status, last_error, person_id, expected_tokens),
-            )
-            return cursor.rowcount == 1
-
-    def record_garmin_weight_push(
-        self, person_id: int, ts: int, pushed_ts: int, *, expected_tokens: str, tokens: str
-    ) -> bool:
-        """Jedna transakcja: aktualne tokeny, czas ostatniej wysyłki i znacznik wysłanego pomiaru.
-
-        ``False`` (bez zapisu), gdy konto odłączone albo podmienione.
-        """
-        _check_person(person_id)
-        with closing(self._connect()) as conn, conn:
-            cursor = conn.execute(
-                "UPDATE garmin_write_account SET tokens_json = ?, last_push_ts = ? "
-                "WHERE person_id = ? AND tokens_json = ?",
-                (tokens, pushed_ts, person_id, expected_tokens),
-            )
-            if cursor.rowcount != 1:
-                return False
-            conn.execute(
-                "INSERT OR REPLACE INTO garmin_weight_push (person_id, ts, pushed_ts) VALUES (?, ?, ?)",
-                (person_id, ts, pushed_ts),
-            )
-            return True
-
-    def garmin_pending_weights(self, person_id: int, since_ts: int) -> list[BodyRow]:
-        """Ważenia z Zepp od ``since_ts`` jeszcze niewysłane do Garmina, od najstarszego."""
-        _check_person(person_id)
-        sql = f"SELECT {', '.join(_BODY_COLUMNS)} {_GARMIN_PENDING} ORDER BY ts"
-        with closing(self._connect()) as conn:
-            rows = conn.execute(sql, (person_id, since_ts)).fetchall()
-        return [BodyRow(*r) for r in rows]
-
-    def garmin_pending_count(self, person_id: int, since_ts: int) -> int:
-        _check_person(person_id)
-        with closing(self._connect()) as conn:
-            return int(
-                conn.execute(f"SELECT COUNT(*) {_GARMIN_PENDING}", (person_id, since_ts)).fetchone()[0]
-            )
-
-    def garmin_pushed_count(self, person_id: int) -> int:
-        _check_person(person_id)
-        sql = "SELECT COUNT(*) FROM garmin_weight_push WHERE person_id = ?"
-        with closing(self._connect()) as conn:
-            return int(conn.execute(sql, (person_id,)).fetchone()[0])
-
-    def delete_garmin_write_account(self, person_id: int) -> None:
-        """Kasuje tokeny i znaczniki wysłanych (ponowne wysłanie tego samego czasu nie duplikuje)."""
-        _check_person(person_id)
-        with closing(self._connect()) as conn, conn:
-            conn.execute("DELETE FROM garmin_write_account WHERE person_id = ?", (person_id,))
-            conn.execute("DELETE FROM garmin_weight_push WHERE person_id = ?", (person_id,))
+    # --- pomiary ciała (migracja v12) i wagi ---
 
     def add_body_measurements(self, person_id: int, rows: Sequence[BodyRow]) -> int:
         """INSERT OR IGNORE po kluczu (osoba, ts, źródło); zwraca liczbę nowych wierszy."""
@@ -1351,25 +1176,6 @@ class Store:
         with closing(self._connect()) as conn:
             rows = conn.execute(sql, (person_id, since_ts if since_ts is not None else 0)).fetchall()
         return [BodyRow(*r) for r in rows]
-
-    def count_body(self, person_id: int) -> int:
-        _check_person(person_id)
-        with closing(self._connect()) as conn:
-            return int(
-                conn.execute(
-                    "SELECT COUNT(*) FROM body_measurement WHERE person_id = ?", (person_id,)
-                ).fetchone()[0]
-            )
-
-    def latest_body(self, person_id: int) -> BodyRow | None:
-        _check_person(person_id)
-        sql = (
-            f"SELECT {', '.join(_BODY_COLUMNS)} FROM body_measurement "
-            "WHERE person_id = ? ORDER BY ts DESC LIMIT 1"
-        )
-        with closing(self._connect()) as conn:
-            row = conn.execute(sql, (person_id,)).fetchone()
-        return None if row is None else BodyRow(*row)
 
     def latest_composition(self, person_id: int) -> BodyRow | None:
         """Najnowszy pomiar z tłuszczem i wagą (podstawa BMR Katch-McArdle)."""

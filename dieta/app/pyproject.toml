@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dieta"
-version = "0.12.1"
+version = "0.13.0"
 description = "Dieta — add-on Home Assistant"
 requires-python = ">=3.12"
 dependencies = [
@@ -13,7 +13,6 @@ dependencies = [
     "jinja2>=3.1",
     "python-multipart>=0.0.9",
     "cookidoo-api==0.18.4",
-    "garminconnect==0.3.21",
 ]
 
 [project.optional-dependencies]

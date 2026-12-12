@@ -352,12 +352,22 @@ def test_lifespan_starts_nightly_only_without_injected_runners(
         started.append(1)
 
     monkeypatch.setattr(webapp, "_nightly", fake_nightly)
+    imports: list[int] = []
+
+    async def fake_import() -> None:
+        pass
+
+    def fake_start(store: Store) -> asyncio.Task[None]:
+        imports.append(1)
+        return asyncio.create_task(fake_import())
+
+    monkeypatch.setattr(webapp.weight_sync, "start", fake_start)
     with TestClient(webapp.create_app(_settings(tmp_path))):
         pass
-    assert started == [1]
+    assert started == [1] and imports == [1]
     with TestClient(webapp.create_app(_settings(tmp_path), sync_runner=lambda: 0, crawl_runner=lambda s: {})):
         pass
-    assert started == [1]
+    assert started == [1] and imports == [1]
 
 
 def test_default_crawl_runner_serializes_and_releases_on_error(

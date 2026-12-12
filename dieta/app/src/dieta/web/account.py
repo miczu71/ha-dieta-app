@@ -1,4 +1,4 @@
-"""Wspólne dla sekcji kont (Zepp, Garmin): baner z parametrów zapytania i powrót na stronę Profili."""
+"""Wspólne dla sekcji kont (Garmin): baner z parametrów zapytania i powrót na stronę Profili."""
 
 from __future__ import annotations
 

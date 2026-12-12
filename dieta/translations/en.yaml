@@ -83,12 +83,6 @@ configuration:
   cheaper_mode:
     name: Cheaper mode
     description: The planner favours recipes made of ingredients you probably already have at home. Off = plan unchanged.
-  zepp_enabled:
-    name: Zepp account
-    description: Shows the "Zepp account" section in Profiles (weight and body composition import). Off = section hidden, data kept.
-  zepp_sync:
-    name: Background Zepp sync
-    description: Refreshes weight and body composition from the Zepp account every 6 h and sends one notification when the account needs to be reconnected. Works only when the Zepp account is enabled. Off = manual "Sync now" only.
   cookidoo_email:
     name: Cookidoo account e-mail
     description: Cookidoo login (subscription required). Empty = the cookidoo source is skipped.

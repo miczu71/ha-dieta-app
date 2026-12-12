@@ -140,17 +140,6 @@ def test_e6_options_are_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert s.todo_entity == "todo.zakupy" and s.cheaper_mode is True
 
 
-def test_zepp_enabled_defaults_true_and_reads_false(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert _load(tmp_path, monkeypatch, {}).zepp_enabled is True
-    assert _load(tmp_path, monkeypatch, {"zepp_enabled": True}).zepp_enabled is True
-    assert _load(tmp_path, monkeypatch, {"zepp_enabled": False}).zepp_enabled is False
-
-
-def test_zepp_sync_defaults_true_and_reads_false(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert _load(tmp_path, monkeypatch, {}).zepp_sync is True
-    assert _load(tmp_path, monkeypatch, {"zepp_sync": False}).zepp_sync is False
-
-
 def test_cookidoo_min_per_week_default_and_bounds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert _load(tmp_path, monkeypatch, {}).cookidoo_min_per_week == 3
     assert _load(tmp_path, monkeypatch, {"cookidoo_min_per_week": 0}).cookidoo_min_per_week == 0

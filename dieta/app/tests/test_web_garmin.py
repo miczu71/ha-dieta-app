@@ -21,10 +21,9 @@ def fake() -> FakeGarmin:
     return FakeGarmin()
 
 
-def _client(tmp_path: Path, fake: FakeGarmin, *, zepp_enabled: bool = True) -> TestClient:
+def _client(tmp_path: Path, fake: FakeGarmin) -> TestClient:
     s = Settings(
         data_dir=tmp_path, log_level="info", dev=True, person_1_name="Ala", person_2_name="Ola",
-        zepp_enabled=zepp_enabled,
     )  # fmt: skip
     app = create_app(s, garmin_http=fake, garmin_now=lambda: NOW)
     return TestClient(app, follow_redirects=False)
@@ -164,11 +163,6 @@ def test_other_person_banner_not_shown(tmp_path: Path, fake: FakeGarmin) -> None
     html = c.get(_loc(r).replace("../../", "/")).text
     assert "Konto Garmin rozłączone" in html
     assert "Połączono z Garminem." not in html
-
-
-def test_section_visible_when_zepp_disabled(tmp_path: Path, fake: FakeGarmin) -> None:
-    html = _client(tmp_path, fake, zepp_enabled=False).get("/profile").text
-    assert "Konto Garmin" in html and 'name="api_key"' in html
 
 
 def test_banner_ignores_non_ascii_digits_and_huge_numbers() -> None:

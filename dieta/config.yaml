@@ -1,5 +1,5 @@
 name: "Dieta"
-version: "0.12.1"
+version: "0.13.0"
 slug: dieta
 description: "Planer posiłków wielodniowych z celami kcal dla dwóch osób, połączony z zakupami"
 url: "https://github.com/miczu71/ha-dieta-app"
@@ -52,8 +52,6 @@ options:
   discovery: 1
   todo_entity: ""
   cheaper_mode: false
-  zepp_enabled: true
-  zepp_sync: true
   cookidoo_email: ""
   cookidoo_password: ""
   cookidoo_daily_limit: 40
@@ -89,8 +87,6 @@ schema:
   discovery: "int(0,3)"
   todo_entity: "match(^(todo\\.[a-z0-9_]+)?$)?"
   cheaper_mode: bool
-  zepp_enabled: bool
-  zepp_sync: bool
   cookidoo_email: "str?"
   cookidoo_password: "password?"
   cookidoo_daily_limit: "int(1,200)"

@@ -133,7 +133,7 @@ def test_suggestion_does_not_compound_after_apply(tmp_path: Path) -> None:
     assert 'action="profile/1/kcal"' not in html and "1660" in html
 
 
-def test_weight_form_collapsed_without_zepp(tmp_path: Path) -> None:
+def test_weight_form_collapsed(tmp_path: Path) -> None:
     c = _client(tmp_path)
     c.post("/profile/1", data=PROFILE)
     c.post("/weight/1", data={"day": date.today().isoformat(), "kg": "80"})
