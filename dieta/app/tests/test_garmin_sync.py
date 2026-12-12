@@ -1,6 +1,7 @@
 """Testy synchronizacji Garmin w tle: fałszywy ``http``, zegar i sender (bez sieci i sleep)."""
 
 import asyncio
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -143,3 +144,76 @@ def test_start_returns_cancellable_task(store: Store, svc: GarminService, tmp_pa
         assert task.cancelled()
 
     asyncio.run(go())
+
+
+def _meta(store: Store) -> tuple[str | None, str | None, str | None]:
+    return (
+        store.get_meta(garmin_sync.LAST_OK_KEY),
+        store.get_meta(garmin_sync.LAST_ATTEMPT_KEY),
+        store.get_meta(garmin_sync.LAST_ERROR_KEY),
+    )
+
+
+def test_import_success_sets_last_ok(
+    store: Store, svc: GarminService, fake: FakeGarmin, tmp_path: Path
+) -> None:
+    _connect(svc, fake, 1)
+    garmin_sync.run_once(svc, store, _settings(tmp_path), Sender())
+    last_ok, last_attempt, last_error = _meta(store)
+    assert last_ok is not None and last_ok == last_attempt
+    parsed = datetime.fromisoformat(last_ok)
+    assert parsed.utcoffset() is not None and parsed.utcoffset().total_seconds() == 0
+    assert last_error == ""
+
+
+def test_import_error_keeps_old_last_ok(
+    store: Store, svc: GarminService, fake: FakeGarmin, tmp_path: Path
+) -> None:
+    _connect(svc, fake, 1)
+    _connect(svc, fake, 2)
+    store.set_meta(garmin_sync.LAST_OK_KEY, "2026-01-01T00:00:00+00:00")
+
+    def mixed(pid: int) -> Outcome:
+        return Outcome("error", 0) if pid == 1 else Outcome("ok", 0)
+
+    svc.sync = mixed  # type: ignore[method-assign]
+    garmin_sync.run_once(svc, store, _settings(tmp_path), Sender())
+    last_ok, last_attempt, last_error = _meta(store)
+    assert last_ok == "2026-01-01T00:00:00+00:00"
+    assert last_attempt is not None and last_attempt != last_ok
+    assert last_error == "osoba 1: error"
+
+
+def test_reconnect_account_counts_as_failure(
+    store: Store, svc: GarminService, fake: FakeGarmin, tmp_path: Path
+) -> None:
+    _connect(svc, fake, 1)
+    _reconnect_state(store, 1)
+    garmin_sync.run_once(svc, store, _settings(tmp_path), Sender())
+    last_ok, last_attempt, last_error = _meta(store)
+    assert last_ok is None
+    assert last_attempt is not None
+    assert last_error == "osoba 1: reconnect"
+
+
+def test_no_accounts_is_failure(store: Store, svc: GarminService, tmp_path: Path) -> None:
+    garmin_sync.run_once(svc, store, _settings(tmp_path), Sender())
+    last_ok, last_attempt, last_error = _meta(store)
+    assert last_ok is None
+    assert last_attempt is not None
+    assert last_error == "brak połączonych kont"
+
+
+def test_exception_records_only_type_name(
+    store: Store, svc: GarminService, fake: FakeGarmin, tmp_path: Path
+) -> None:
+    _connect(svc, fake, 1)
+
+    def boom(pid: int) -> Outcome:
+        raise RuntimeError("sekretny tekst z tokenem")
+
+    svc.sync = boom  # type: ignore[method-assign]
+    garmin_sync.run_once(svc, store, _settings(tmp_path), Sender())
+    last_ok, _last_attempt, last_error = _meta(store)
+    assert last_ok is None
+    assert last_error == "osoba 1: RuntimeError"

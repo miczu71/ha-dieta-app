@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
-from .. import garmin, nutrition, push, weight_sync
+from .. import garmin, ha_mqtt, nutrition, push, weight_sync
 from ..cookidoo_push import CookidooPusher
 from ..garmin_service import GarminService, GarminView
 from ..garmin_sync import start as start_garmin_sync
@@ -198,6 +198,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         tasks: list[asyncio.Task[None]] = []
+        publisher: ha_mqtt.Publisher | None = None
         if sync_runner is None and crawl_runner is None:
             tasks.append(asyncio.create_task(_nightly(settings, runner, crawler)))
             push_task = push.start(settings, store)
@@ -205,9 +206,13 @@ def create_app(
                 tasks.append(push_task)
             tasks.append(weight_sync.start(store))
             tasks.append(start_garmin_sync(garmin_service, store, settings))
+            publisher = ha_mqtt.Publisher(store, version=version)
+            tasks.append(asyncio.create_task(publisher.run()))
         try:
             yield
         finally:
+            if publisher is not None:
+                await publisher.offline()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)

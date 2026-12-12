@@ -43,6 +43,8 @@ Baza w wersji 7 nie jest czytelna dla 0.2.0 ani starszych — nie wracaj do star
 ### Garmin
 W profilu osoby, w sekcji „Konto Garmin”, wklej klucz z connect.garmin.com → Ustawienia → Personal API Token (ważny od 30 dni do roku). Add-on co godzinę pobiera dzienne kalorie (spoczynkowe, aktywne, razem), kroki i minuty aktywności. Gdy z ostatnich 14 dni co najmniej 10 jest pełnych, TDEE to ich średnia (można to wyłączyć). Dzień jest pełny, gdy dane z zegarka sięgają północy. Klucz i token zostają w bazie w `/data` (także w kopiach zapasowych HA). „Rozłącz” usuwa klucz, zapisane dni zostają. Każda osoba podaje własny klucz.
 
+Encja `sensor.dieta_last_ok` („Ostatni udany import”) pokazuje, kiedy ostatnio wszystkie połączone konta Garmin zsynchronizowały się bez błędu; atrybut `last_error` podaje, która osoba zawiodła. Wymaga brokera MQTT w Home Assistant (integracja MQTT), bo add-on publikuje ją przez MQTT Discovery. Sukcesem jest co najmniej jedno połączone konto i brak błędów na pozostałych.
+
 ### Waga i skład ciała
 Waga i skład ciała przychodzą z add-onu Weight Sync (encje `sensor.weight_sync_p1_*` i `…_p2_*`; osoba 1 i 2 odpowiadają osobom w Diecie). Dieta czyta ostatnie ważenie co 15 minut (z kilku ważeń pobranych naraz trafia tylko najnowsze), więc bez Weight Sync zostaje ręczny wpis wagi, który zawsze wygrywa z importem z tego samego dnia. Logowanie do Zepp i wysyłkę ważeń do Garmin Connect obsługuje Weight Sync; wcześniejsza historia pomiarów zostaje w Diecie.
 

@@ -1,9 +1,11 @@
 # Zależności uruchomieniowe add-onu — przypięte (obraz budowany lokalnie przez Supervisora).
 # Źródło prawdy zakresów: app/pyproject.toml.
+aiomqtt==2.5.1
 cookidoo-api==0.18.4
 fastapi==0.142.2
 starlette==1.7.0
 Jinja2==3.1.6
+paho-mqtt==2.1.0
 pydantic==2.13.5
 python-multipart==0.0.32
 uvicorn==0.54.0
