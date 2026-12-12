@@ -7,6 +7,7 @@ Schemat wersjonowany przez ``PRAGMA user_version``; kolejne migracje dopisujemy 
 import calendar
 import itertools
 import json
+import logging
 import re
 import shutil
 import sqlite3
@@ -397,6 +398,8 @@ _MIGRATIONS: list[str] = [
 ]
 # migracje v8 (Frisco), v9 (Biedronka), v10 (nazwy), v11 (data ur.), v12 (Zepp), v13 (własne posiłki),
 # v14 (Cookidoo), v15 (Garmin), v16 (zapis do Garmina), v17 (cel kroków): kopia bazy przed startem
+_log = logging.getLogger(__name__)
+
 BACKUP_BEFORE_VERSIONS = (8, 9, 10, 11, 12, 13, 14, 15, 16, 17)
 
 
@@ -829,6 +832,28 @@ class _CountingConnection(sqlite3.Connection):
         return False
 
 
+def _purge_credentials(path: Path) -> None:
+    """Kasuje tokeny kont, których Dieta już nie używa (Zepp i zapis do Garmina; przejął je Weight Sync).
+
+    Obejmuje też kopie ``pre-vN``: leżą w ``/data``, więc trafiają do kopii zapasowych HA. Tabele
+    zostają. ``secure_delete`` i ``VACUUM`` usuwają treść także z wolnych stron pliku.
+    """
+    try:
+        with closing(sqlite3.connect(path)) as conn:
+            conn.execute("PRAGMA secure_delete = ON")
+            present = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            removed = 0
+            with conn:
+                for table in ("zepp_account", "garmin_write_account"):
+                    if table in present:
+                        removed += conn.execute(f"DELETE FROM {table}").rowcount
+            if removed:
+                conn.execute("VACUUM")
+                _log.info("usunięto nieużywane tokeny z %s", path.name)
+    except sqlite3.Error as exc:  # uszkodzona kopia nie blokuje startu
+        _log.warning("nie wyczyszczono tokenów z %s: %s", path.name, type(exc).__name__)
+
+
 def _migrate(conn: sqlite3.Connection) -> None:
     current = conn.execute("PRAGMA user_version").fetchone()[0]
     for version, script in enumerate(_MIGRATIONS, start=1):
@@ -850,6 +875,8 @@ class Store:
                 if existed and 0 < version < target and not backup.exists():
                     shutil.copy2(path, backup)
             _migrate(conn)
+        for file in (path, *path.parent.glob(f"{path.name}.pre-v*")):
+            _purge_credentials(file)
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self._path, factory=_CountingConnection)

@@ -1,5 +1,9 @@
 # Dziennik zmian
 
+## 0.13.1 — usunięte stare tokeny
+
+- Przy starcie add-on kasuje nieużywane już tokeny i ciasteczka Zepp oraz tokeny zapisu do Garmina, także z kopii bazy sprzed migracji w `/data`. Historia pomiarów zostaje. Po powrocie do 0.12.1 konta trzeba by połączyć od nowa.
+
 ## 0.13.0 — waga z add-onu Weight Sync
 
 - Waga i skład ciała pochodzą z encji add-onu Weight Sync (co 15 minut); historia i wykresy zostają, ręczny wpis działa jak dotąd.
